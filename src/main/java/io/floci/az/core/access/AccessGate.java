@@ -159,6 +159,14 @@ public class AccessGate {
         return lower.endsWith("/") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
+    /**
+     * Whether a token the gate already accepted belongs to a member of the admin group. Only meaningful in access
+     * mode; with it off nobody is an admin, since nothing asks.
+     */
+    public boolean isAdmin(String authorization) {
+        return enabled && adminGroup.isPresent() && groups(authorization).contains(adminGroup.get());
+    }
+
     private static List<String> groups(String authorization) {
         Object groups = BearerClaims.parse(authorization).values().get("groups");
         if (groups instanceof List<?> list) {

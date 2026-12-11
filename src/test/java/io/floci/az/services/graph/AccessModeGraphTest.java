@@ -1,0 +1,89 @@
+package io.floci.az.services.graph;
+
+import io.floci.az.testing.AccessModeProfile;
+import io.floci.az.testing.AccessSignIn;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import io.restassured.response.Response;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.UUID;
+
+import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+@QuarkusTest
+@TestProfile(AccessModeProfile.class)
+@DisplayName("Access mode: Graph lets owners manage their apps, and CI signs in as their service principal")
+class AccessModeGraphTest {
+
+    private static final String GRAPH_SCOPE = "https://graph.microsoft.com/.default";
+    private static final String OWNER = "2a3b4c5d-0000-4000-8000-00000000e001";
+    private static final String STRANGER = "2a3b4c5d-0000-4000-8000-00000000e002";
+    private static final String ADMIN = "2a3b4c5d-0000-4000-8000-00000000e003";
+
+    private static String graph(String objectId, List<String> groups) {
+        return "Bearer " + AccessSignIn.token(objectId, objectId + "@example.com", groups, GRAPH_SCOPE);
+    }
+
+    private static Response createApp(String token) {
+        Response created = given().header("Authorization", token).contentType("application/json")
+            .body("{\"displayName\":\"ci-" + UUID.randomUUID() + "\"}").when().post("/v1.0/applications");
+        assertEquals(201, created.statusCode(), created.asString());
+        return created;
+    }
+
+    private static Response addPassword(String token, String appObjectId) {
+        return given().header("Authorization", token).contentType("application/json")
+            .body("{\"passwordCredential\":{\"displayName\":\"ci\"}}")
+            .when().post("/v1.0/applications/" + appObjectId + "/addPassword");
+    }
+
+    @Test
+    void ciSignsInWithASecretItsOwnerAdded() {
+        String owner = graph(OWNER, List.of());
+        Response app = createApp(owner);
+        Response password = addPassword(owner, app.path("id"));
+        assertEquals(200, password.statusCode(), password.asString());
+        String armToken = given().formParam("grant_type", "client_credentials")
+            .formParam("client_id", (String) app.path("appId"))
+            .formParam("client_secret", (String) password.path("secretText"))
+            .formParam("scope", "https://management.azure.com/.default")
+            .when().post("/" + AccessSignIn.TENANT + "/oauth2/v2.0/token")
+            .then().statusCode(200).extract().path("access_token");
+        given().header("Authorization", "Bearer " + armToken).when().get("/subscriptions?api-version=2022-12-01")
+            .then().statusCode(200);
+    }
+
+    @Test
+    void onlyTheOwnersAndAdminsMayChangeAnApp() {
+        Response app = createApp(graph(OWNER, List.of()));
+        String stranger = graph(STRANGER, List.of());
+        addPassword(stranger, app.path("id")).then().statusCode(403)
+            .body("error.code", equalTo("Authorization_RequestDenied"));
+        given().header("Authorization", stranger).contentType("application/json").body("{\"displayName\":\"mine\"}")
+            .when().patch("/v1.0/applications/" + app.path("id")).then().statusCode(403);
+        given().header("Authorization", stranger).when().delete("/v1.0/applications/" + app.path("id"))
+            .then().statusCode(403);
+        addPassword(graph(ADMIN, List.of(AccessModeProfile.ADMIN_GROUP)), app.path("id")).then().statusCode(200);
+    }
+
+    @Test
+    void nobodyButAnAdminChangesAGroupsMembers() {
+        String stranger = graph(STRANGER, List.of());
+        given().header("Authorization", stranger).contentType("application/json")
+            .body("{\"@odata.id\":\"https://graph.microsoft.com/v1.0/directoryObjects/" + STRANGER + "\"}")
+            .when().post("/v1.0/groups/" + AccessModeProfile.ADMIN_GROUP + "/members/$ref")
+            .then().statusCode(403);
+    }
+
+    @Test
+    void graphTakesOnlyItsOwnTokens() {
+        given().header("Authorization", "Bearer " + AccessSignIn.armToken(OWNER, "o@example.com", List.of()))
+            .when().get("/v1.0/applications").then().statusCode(401);
+        given().when().get("/v1.0/applications").then().statusCode(401);
+    }
+}

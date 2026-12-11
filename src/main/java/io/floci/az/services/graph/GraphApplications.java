@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -59,6 +60,7 @@ final class GraphApplications {
     private static final String OWNERS_BIND = "owners@odata.bind";
     private static final String SECRET_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789~._-";
 
+    private final BiPredicate<DirectoryObject, AzureRequest> mayModify;
     private final GraphDirectoryStore store;
     private final ObjectMapper mapper;
     private final SecureRandom random;
@@ -67,6 +69,16 @@ final class GraphApplications {
 
     /** {@code random} is the handler's, created at runtime: a native image must not carry a seeded generator in its heap. */
     GraphApplications(GraphDirectoryStore store, ObjectMapper mapper, SecureRandom random, String baseContext, String tenantId) {
+        this(store, mapper, random, baseContext, tenantId, (app, request) -> true);
+    }
+
+    /**
+     * @param mayModify whether the request's caller may change an existing app: its patch, delete, actions and owners.
+     *                  Access mode allows only the app's owners and the emulator's admins.
+     */
+    GraphApplications(GraphDirectoryStore store, ObjectMapper mapper, SecureRandom random, String baseContext,
+                      String tenantId, BiPredicate<DirectoryObject, AzureRequest> mayModify) {
+        this.mayModify = mayModify;
         this.store = store;
         this.mapper = mapper;
         this.random = random;
@@ -87,6 +99,9 @@ final class GraphApplications {
             }
             if (app.isEmpty()) {
                 return notFound(byAppId.group(1));
+            }
+            if (!method.equals("GET") && !mayModify.test(app.get(), request)) {
+                return insufficientPrivileges();
             }
             if (segments[1].equalsIgnoreCase("owners")) {
                 return owners(request, method, app.get(), segments, 1);
@@ -109,6 +124,9 @@ final class GraphApplications {
         Optional<DirectoryObject> app = byObjectId(segments[1]).or(() -> byAppId(segments[1]));
         if (app.isEmpty()) {
             return notFound(segments[1]);
+        }
+        if (!method.equals("GET") && !mayModify.test(app.get(), request)) {
+            return insufficientPrivileges();
         }
         if (segments.length == 2) {
             return switch (method) {
@@ -612,6 +630,11 @@ final class GraphApplications {
 
     private Response methodNotAllowed() {
         return Response.status(405).build();
+    }
+
+    /** Graph's answer when the caller may not change the object: neither an owner nor an administrator. */
+    private Response insufficientPrivileges() {
+        return graphError(403, "Authorization_RequestDenied", "Insufficient privileges to complete the operation.");
     }
 
     private Response graphError(int status, String code, String message) {

@@ -4,6 +4,9 @@ import io.floci.az.config.EmulatorConfig;
 import io.floci.az.core.AzureRequest;
 import io.floci.az.core.AzureServiceHandler;
 import io.floci.az.core.JacksonConfig;
+import io.floci.az.core.access.AccessGate;
+import io.floci.az.core.access.AccessPolicy;
+import io.floci.az.core.auth.BearerClaims;
 import io.floci.az.core.cloud.CloudCatalog;
 import io.floci.az.core.cloud.CloudProfile;
 import io.floci.az.core.directory.AzureDirectory;
@@ -17,6 +20,7 @@ import io.floci.az.services.entra.GraphDirectoryStore;
 import io.floci.az.services.entra.TenantResolver;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
@@ -30,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -52,11 +57,15 @@ import java.util.function.Predicate;
  */
 @ApplicationScoped
 public class GraphServiceHandler implements AzureServiceHandler {
+    /** Microsoft Graph's application id, the audience of a token asked for by app id. */
+    private static final String GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000";
+
 
     private static final Logger LOG = Logger.getLogger(GraphServiceHandler.class);
 
     private final EmulatorConfig config;
     private final GraphDirectoryStore store;
+    private final AccessGate accessGate;
     private final DirectoryReader directory;
     private final TenantResolver tenants;
     private final AzureDirectory azureDirectory;
@@ -65,7 +74,8 @@ public class GraphServiceHandler implements AzureServiceHandler {
 
     @Inject
     public GraphServiceHandler(EmulatorConfig config, GraphDirectoryStore store, DirectoryReader directory,
-                               TenantResolver tenants, AzureDirectory azureDirectory) {
+                               TenantResolver tenants, AzureDirectory azureDirectory, AccessGate accessGate) {
+        this.accessGate = accessGate;
         this.config = config;
         this.store = store;
         this.directory = directory;
@@ -81,6 +91,37 @@ public class GraphServiceHandler implements AzureServiceHandler {
     }
 
     @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.BEARER;
+    }
+
+    @Override
+    public Set<String> tokenAudiences(String serviceType) {
+        return Set.of("https://graph.microsoft.com", GRAPH_APP_ID);
+    }
+
+    /**
+     * Whether the caller may change {@code app}. Outside access mode anyone may, as floci-az has always allowed; in
+     * access mode its owners and the emulator's admins may, as Graph allows owners and directory administrators.
+     */
+    private boolean mayModify(DirectoryObject app, AzureRequest request) {
+        if (!accessGate.enabled()) {
+            return true;
+        }
+        String authorization = request.headers().getHeaderString(HttpHeaders.AUTHORIZATION);
+        String caller = BearerClaims.parse(authorization).oid();
+        boolean owner = caller != null && store.links(app.tenantId(), app.id(), GraphDirectoryStore.OWNERS).stream()
+            .anyMatch(caller::equalsIgnoreCase);
+        return owner || accessGate.isAdmin(authorization);
+    }
+
+    /** In access mode a group's members change only by an admin: real groups' members come from the tenant. */
+    private boolean mayChangeMembers(AzureRequest request) {
+        return !accessGate.enabled()
+            || accessGate.isAdmin(request.headers().getHeaderString(HttpHeaders.AUTHORIZATION));
+    }
+
+    @Override
     public Response handle(AzureRequest request) {
         String path = stripSlashes(request.resourcePath());
         LOG.infof("GraphService: %s %s", request.method(), path);
@@ -88,11 +129,17 @@ public class GraphServiceHandler implements AzureServiceHandler {
         if (!path.startsWith("v1.0/")) {
             return notFound("Unsupported Graph endpoint: " + path);
         }
+        String authorization = request.headers() == null ? null
+            : request.headers().getHeaderString(HttpHeaders.AUTHORIZATION);
+        if (accessGate.enabled() && (authorization == null || authorization.isBlank())) {
+            // The access gate checks a token Graph is given; one it is not given is Graph's to refuse, as Graph does.
+            return graphError(401, "InvalidAuthenticationToken", "Access token is empty.");
+        }
         String sub = path.substring("v1.0/".length());
         String[] segments = sub.split("/");
 
         Response applications = new GraphApplications(store, mapper, random, graphBase(request),
-                config.services().entra().defaultTenantId()).handle(request, segments);
+                config.services().entra().defaultTenantId(), this::mayModify).handle(request, segments);
         if (applications != null) {
             return applications;
         }
@@ -112,15 +159,17 @@ public class GraphServiceHandler implements AzureServiceHandler {
         }
         if (segments.length == 4 && "groups".equals(segments[0]) && "members".equals(segments[2])
                 && "$ref".equals(segments[3])) {
-            return "POST".equals(request.method())
-                    ? addMember(segments[1], request)
-                    : methodNotAllowed();
+            if (!"POST".equals(request.method())) {
+                return methodNotAllowed();
+            }
+            return mayChangeMembers(request) ? addMember(segments[1], request) : insufficientPrivileges();
         }
         if (segments.length == 5 && "groups".equals(segments[0]) && "members".equals(segments[2])
                 && "$ref".equals(segments[4])) {
-            return "DELETE".equals(request.method())
-                    ? removeMember(segments[1], segments[3])
-                    : methodNotAllowed();
+            if (!"DELETE".equals(request.method())) {
+                return methodNotAllowed();
+            }
+            return mayChangeMembers(request) ? removeMember(segments[1], segments[3]) : insufficientPrivileges();
         }
         return notFound("Unsupported Graph endpoint: " + path);
     }
@@ -321,6 +370,10 @@ public class GraphServiceHandler implements AzureServiceHandler {
         } catch (Exception e) {
             return graphError(500, "InternalServerError", "serialisation failed");
         }
+    }
+
+    private Response insufficientPrivileges() {
+        return graphError(403, "Authorization_RequestDenied", "Insufficient privileges to complete the operation.");
     }
 
     private Response graphError(int status, String code, String message) {

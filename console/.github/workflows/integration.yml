@@ -1,0 +1,131 @@
+name: Integration
+
+# Verifies the project compiles, then runs an end-to-end integration test of
+# the full stack (UI + API + the real floci/floci runtime image) via Docker
+# Compose, asserting the API can reach the runtime and list real resources.
+
+on:
+  pull_request:
+    paths: &stack
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'docker-compose.yml'
+      - '.github/workflows/integration.yml'
+      - '!**/*.md'
+  push:
+    branches:
+      - main
+    paths: *stack
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Compilation check ────────────────────────────────────────────────────
+  build:
+    name: Compile (type-check + build)
+    # The release-please PR only bumps versions and the CHANGELOG on top of
+    # main, which was already tested on push, and it is rebuilt after every
+    # merge to main. Only a branch in this repository gets the exemption.
+    if: >-
+      !(github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.head_ref, 'release-please--branches--main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.2.0
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install API dependencies
+        working-directory: packages/api
+        run: bun install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm type-check
+
+      - name: Build
+        run: pnpm build
+
+  # ── Integration test against the real Floci image ────────────────────────
+  integration:
+    name: Integration (real Floci image)
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # data/ is gitignored, so on a fresh runner Docker would create the
+      # ./data bind-mount as root and the Floci runtime (uid 1001) can't write
+      # to it. Pre-create it world-writable so persistent storage works.
+      - name: Prepare writable storage dir for the Floci runtime
+        run: mkdir -p data && chmod -R 777 data
+
+      - name: Start stack (UI + API + floci/floci)
+        run: docker compose up -d --build
+
+      - name: Wait for the Floci runtime to be reachable
+        run: |
+          for i in $(seq 1 40); do
+            body=$(curl -fsS --max-time 5 http://localhost:4501/api/clouds/aws/status 2>/dev/null || true)
+            echo "[$i] $body"
+            if echo "$body" | grep -q '"runtime":"reachable"'; then
+              echo "Runtime reachable."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Floci runtime did not become reachable in time"
+          exit 1
+
+      - name: Assert storage resources are listed (S3 via the real runtime)
+        run: |
+          code=$(curl -s -o /tmp/resources.json -w '%{http_code}' --max-time 10 \
+            "http://localhost:4501/api/clouds/aws/services/storage/resources")
+          echo "HTTP $code"; cat /tmp/resources.json; echo
+          test "$code" = "200"
+          jq -e 'type == "array"' /tmp/resources.json > /dev/null
+
+      - name: Assert the UI is served
+        run: |
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://localhost:4500/ || true)
+            echo "[$i] UI HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "UI reachable."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::UI did not become reachable in time"
+          exit 1
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs --no-color | tail -300
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

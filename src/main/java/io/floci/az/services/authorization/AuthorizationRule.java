@@ -39,7 +39,7 @@ import java.util.Set;
 public class AuthorizationRule implements ArmRequestRule {
 
     private static final Logger LOG = Logger.getLogger(AuthorizationRule.class);
-    static final int ORDER = -2;
+    public static final int ORDER = -2;
     private static final Set<String> READS = Set.of("GET", "HEAD");
     private static final String RESOURCE_GRAPH = "microsoft.resourcegraph";
 

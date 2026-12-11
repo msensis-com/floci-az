@@ -158,13 +158,18 @@ public class AzureDirectory implements Resettable {
      * returned unchanged, so concurrent first uses register it once.
      */
     public synchronized Subscription registerOnFirstUse(String subscriptionId, String tenantId) {
+        return registerOnFirstUse(subscriptionId, tenantId, DirectorySeed.DEFAULT_DISPLAY_NAME);
+    }
+
+    /** {@link #registerOnFirstUse(String, String)} under a display name of its own. */
+    public synchronized Subscription registerOnFirstUse(String subscriptionId, String tenantId, String displayName) {
         String key = DirectorySeed.key(subscriptionId);
         Subscription existing = subscriptions.get(key);
         if (existing != null) {
             return existing;
         }
         String owner = firstUseOwner(tenantId);
-        Subscription registered = new Subscription(subscriptionId, owner, DirectorySeed.DEFAULT_DISPLAY_NAME,
+        Subscription registered = new Subscription(subscriptionId, owner, displayName,
             SubscriptionState.ENABLED, DirectoryOrigin.FIRST_USE);
         subscriptions.put(key, registered);
         persist(SUBSCRIPTION_PREFIX + key, registered);

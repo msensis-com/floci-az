@@ -29,7 +29,8 @@ public class RecordingArmRequestRule implements ArmRequestRule {
 
     @Override
     public int order() {
-        return -2;
+        // Ahead of every production rule, AuthorizationRule (-2) included.
+        return -100;
     }
 
     @Override

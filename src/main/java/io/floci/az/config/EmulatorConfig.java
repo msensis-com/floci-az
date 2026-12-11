@@ -1145,6 +1145,27 @@ public interface EmulatorConfig {
         @WithDefault("04b07795-8ddb-461a-bbee-02f9e1bf7b46,1950a258-227b-4e31-a9cf-717495945fc2,"
             + "04f0c124-f2bc-4f59-8241-bf6df9866bbd,872cd9fa-d31f-45e0-9eab-6e460a02d1f1")
         List<String> publicClients();
+
+        /**
+         * Team subscriptions: the members of each Entra group own its subscription, which must also be listed under
+         * {@code floci-az.subscriptions}.
+         */
+        List<TeamConfig> teams();
+
+        /**
+         * Whether each person who signs in owns a subscription of their own, created on first use and named after
+         * them. Its id is derived from their object id, so it is the same on every instance.
+         */
+        @WithDefault("true")
+        boolean personalSubscriptions();
+    }
+
+    /** {@code floci-az.access.teams[n]}: an Entra group whose members own a subscription. */
+    interface TeamConfig {
+        String subscriptionId();
+
+        /** The object id of the group in the organization's tenant. */
+        String groupId();
     }
 
     /**

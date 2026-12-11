@@ -20,6 +20,7 @@ import io.floci.az.core.directory.DirectoryOrigin;
 import io.floci.az.core.directory.Subscription;
 import io.floci.az.core.directory.Tenant;
 import io.floci.az.services.apim.ApiManagementHandler;
+import io.floci.az.services.authorization.AccessEvaluator;
 import io.floci.az.services.deployments.DeploymentsHandler;
 import io.floci.az.services.managedidentity.ManagedIdentityHandler;
 import io.floci.az.services.monitor.activitylog.ActivityLogEndpoint;
@@ -28,6 +29,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 
@@ -56,6 +58,7 @@ public class ArmHandler implements AzureServiceHandler {
 
     private static final Logger LOG = Logger.getLogger(ArmHandler.class);
 
+    private final AccessEvaluator access;
     private final EmulatorConfig config;
     private final ApiManagementHandler apiManagementHandler;
     private final NetworkHandler networkHandler;
@@ -97,7 +100,8 @@ public class ArmHandler implements AzureServiceHandler {
                       Instance<ResourceIndexContributor> resourceIndexContributors, ArmRequestGate gate,
                       AzureDirectory directory, ResourceGroupService resourceGroups,
                       ProviderService providerService, Instance<DeploymentsHandler> deployments,
-                      TagsService tags) {
+                      TagsService tags, AccessEvaluator access) {
+        this.access               = access;
         this.config               = config;
         this.apiManagementHandler = apiManagementHandler;
         this.networkHandler       = networkHandler;
@@ -498,6 +502,14 @@ public class ArmHandler implements AzureServiceHandler {
      * caller is always the default tenant, which owns it.
      */
     private List<Subscription> callerSubscriptions(AzureRequest req) {
+        if (access.enabled() && req.headers() != null) {
+            // Access mode lists what the caller holds a role in, personal subscriptions included, as Azure does.
+            AccessEvaluator.Caller caller = access.caller(req.headers().getHeaderString(HttpHeaders.AUTHORIZATION));
+            access.ensurePersonalSubscription(caller);
+            return directory.subscriptions().stream()
+                    .filter(subscription -> access.hasAccessWithin(caller, subscription.id()))
+                    .toList();
+        }
         boolean listFirstUse = config.subscriptionListing();
         List<Subscription> owned = directory.subscriptionsOfTenant(callerTenantId(req)).stream()
                 .filter(subscription -> listFirstUse || subscription.origin() != DirectoryOrigin.FIRST_USE)

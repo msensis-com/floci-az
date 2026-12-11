@@ -9,9 +9,11 @@ import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -78,6 +80,15 @@ public class AccessModeStartupCheck {
                 && DEFAULT_MSI_HEADER_SECRET.equals(config.services().managedIdentity().appServiceHeaderSecret())) {
             problems.add("services.managed-identity.app-service-header-secret is the public default; set "
                 + "FLOCI_AZ_SERVICES_MANAGED_IDENTITY_APP_SERVICE_HEADER_SECRET to a random value");
+        }
+        Set<String> subscriptions = new HashSet<>();
+        subscriptions.add(config.services().arm().defaultSubscriptionId().toLowerCase(Locale.ROOT));
+        config.subscriptions().forEach(subscription -> subscriptions.add(subscription.id().toLowerCase(Locale.ROOT)));
+        for (EmulatorConfig.TeamConfig team : config.access().teams()) {
+            if (!subscriptions.contains(team.subscriptionId().toLowerCase(Locale.ROOT))) {
+                problems.add("access.teams names subscription " + team.subscriptionId()
+                    + ", which is not listed under floci-az.subscriptions");
+            }
         }
         EmulatorConfig.UpstreamConfig upstream = config.access().upstream();
         for (String missing : missingUpstreamSettings(upstream)) {

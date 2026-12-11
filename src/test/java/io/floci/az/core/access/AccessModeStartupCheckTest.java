@@ -21,10 +21,25 @@ class AccessModeStartupCheckTest {
         when(config.services().managedIdentity().enabled()).thenReturn(true);
         when(config.services().managedIdentity().appServiceEnabled()).thenReturn(true);
         when(config.services().managedIdentity().appServiceHeaderSecret()).thenReturn(msiSecret);
+        when(config.services().arm().defaultSubscriptionId()).thenReturn("default-subscription");
         when(config.access().upstream().tenantId()).thenReturn(Optional.of("tenant"));
         when(config.access().upstream().clientId()).thenReturn(Optional.of("client"));
         when(config.access().upstream().clientSecret()).thenReturn(Optional.of("secret"));
         return config;
+    }
+
+    @Test
+    void aTeamsSubscriptionMustBeConfigured() {
+        EmulatorConfig config = config("b3du", "own-secret");
+        EmulatorConfig.TeamConfig team = mock(EmulatorConfig.TeamConfig.class);
+        when(team.subscriptionId()).thenReturn("unlisted");
+        when(team.groupId()).thenReturn("group");
+        when(config.access().teams()).thenReturn(List.of(team));
+        List<String> problems = AccessModeStartupCheck.problems(config);
+        assertEquals(1, problems.size());
+        assertTrue(problems.get(0).contains("unlisted"));
+        when(team.subscriptionId()).thenReturn("DEFAULT-subscription");
+        assertTrue(AccessModeStartupCheck.problems(config).isEmpty());
     }
 
     @Test

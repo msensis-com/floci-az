@@ -14,6 +14,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.equalToIgnoringCase;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 
@@ -115,6 +116,22 @@ class AccessModeIsolationTest {
                 + CONTRIBUTOR + "\",\"principalId\":\"" + carol.objectId() + "\"}}")
             .when().put(group + "/providers/Microsoft.Authorization/roleAssignments/" + UUID.randomUUID() + RBAC_API)
             .then().statusCode(403).body("error.message", containsString("Microsoft.Authorization/roleAssignments/write"));
+    }
+
+    @Test
+    void resourceGraphAnswersEachCallerWithWhatTheyMayRead() {
+        Person alice = person(List.of());
+        Person bob = person(List.of());
+        String group = group(alice.personalSubscription());
+        createGroup(alice, group);
+        String query = "{\"query\":\"resourcecontainers | project id\"}";
+        given().header("Authorization", alice.bearer()).contentType("application/json").body(query)
+            .when().post("/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01").then().statusCode(200)
+            .body("data.id", hasItem(equalToIgnoringCase(group)));
+        given().header("Authorization", bob.bearer()).contentType("application/json").body(query)
+            .when().post("/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01").then().statusCode(200)
+            .body("data.id", not(hasItem(equalToIgnoringCase(group))))
+            .body("data.id", not(hasItem(equalToIgnoringCase("/subscriptions/" + alice.personalSubscription()))));
     }
 
     @Test

@@ -7,12 +7,14 @@ import io.floci.az.core.JacksonConfig;
 import io.floci.az.core.ServiceRoutes;
 import io.floci.az.core.arm.ArmErrors;
 import io.floci.az.core.arm.ArmJson;
+import io.floci.az.services.authorization.AccessEvaluator;
 import io.floci.az.services.resourcegraph.kql.Kql;
 import io.floci.az.services.resourcegraph.kql.KqlEngine;
 import io.floci.az.services.resourcegraph.kql.KqlException;
 import io.floci.az.services.resourcegraph.kql.KqlValues;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 import tools.jackson.core.JacksonException;
@@ -43,12 +45,15 @@ public class ResourceGraphHandler implements AzureServiceHandler {
     private static final Logger LOG = Logger.getLogger(ResourceGraphHandler.class);
     private static final ObjectMapper MAPPER = JacksonConfig.jsonMapper();
 
+    private final AccessEvaluator access;
     private final EmulatorConfig config;
     private final GraphTables tables;
     private final SharedQueries sharedQueries;
 
     @Inject
-    public ResourceGraphHandler(EmulatorConfig config, GraphTables tables, SharedQueries sharedQueries) {
+    public ResourceGraphHandler(EmulatorConfig config, GraphTables tables, SharedQueries sharedQueries,
+                                AccessEvaluator access) {
+        this.access = access;
         this.sharedQueries = sharedQueries;
         this.config = config;
         this.tables = tables;
@@ -101,7 +106,7 @@ public class ResourceGraphHandler implements AzureServiceHandler {
 
         List<Map<String, Object>> rows;
         Kql.Query parsed;
-        KqlEngine.Tables view = scoped(tables.queryView(), subscriptions);
+        KqlEngine.Tables view = readable(scoped(tables.queryView(), subscriptions), req);
         try {
             parsed = Kql.parse(text);
             rows = KqlEngine.run(parsed, view);
@@ -144,6 +149,45 @@ public class ResourceGraphHandler implements AzureServiceHandler {
             response.put("$skipToken", encodeSkipToken(to));
         }
         return Response.ok(response).build();
+    }
+
+    /**
+     * In access mode, the tables narrowed to the rows the caller may read, as Resource Graph answers each caller with
+     * what their roles let them see; the tables as they are otherwise.
+     */
+    private KqlEngine.Tables readable(KqlEngine.Tables tables, AzureRequest req) {
+        if (!access.enabled() || req.headers() == null) {
+            return tables;
+        }
+        AccessEvaluator.Caller caller = access.caller(req.headers().getHeaderString(HttpHeaders.AUTHORIZATION));
+        if (caller.admin()) {
+            return tables;
+        }
+        return new KqlEngine.Tables() {
+            @Override
+            public List<Map<String, Object>> rows(String table) {
+                List<Map<String, Object>> rows = tables.rows(table);
+                return rows == null ? null : rows.stream().filter(row -> mayRead(caller, row)).toList();
+            }
+
+            @Override
+            public List<String> columns(String table) {
+                return tables.columns(table);
+            }
+        };
+    }
+
+    private boolean mayRead(AccessEvaluator.Caller caller, Map<String, Object> row) {
+        Object id = row.get("id");
+        if (!(id instanceof String resourceId) || resourceId.isBlank()) {
+            return false;
+        }
+        String[] segments = resourceId.split("/");
+        if (segments.length == 3 && segments[1].equalsIgnoreCase("subscriptions")) {
+            return access.hasAccessWithin(caller, segments[2]);
+        }
+        Object type = row.get("type");
+        return access.allows(caller, resourceId, (type == null ? "Microsoft.Resources/resources" : type) + "/read");
     }
 
     /** The tables narrowed to the subscriptions the request names, or every subscription when it names none. */

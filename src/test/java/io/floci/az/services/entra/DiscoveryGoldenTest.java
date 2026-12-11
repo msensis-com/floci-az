@@ -49,7 +49,7 @@ class DiscoveryGoldenTest {
         doc.put("end_session_endpoint", tenantBase + "/oauth2/v2.0/logout");
         doc.put("jwks_uri", tenantBase + "/discovery/v2.0/keys");
         doc.put("response_types_supported", List.of("code"));
-        doc.put("response_modes_supported", List.of("query", "fragment"));
+        doc.put("response_modes_supported", List.of("query", "fragment", "form_post"));
         doc.put("subject_types_supported", List.of("pairwise"));
         doc.put("id_token_signing_alg_values_supported", List.of("RS256"));
         doc.put("scopes_supported", List.of("openid", "profile", "email", "offline_access"));

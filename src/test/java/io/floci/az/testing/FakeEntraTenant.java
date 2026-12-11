@@ -139,7 +139,7 @@ public class FakeEntraTenant implements QuarkusTestResourceLifecycleManager {
         }
     }
 
-    static String challenge(String verifier) {
+    public static String challenge(String verifier) {
         try {
             return Base64.getUrlEncoder().withoutPadding().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));

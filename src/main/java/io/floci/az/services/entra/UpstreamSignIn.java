@@ -15,7 +15,6 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -146,8 +145,8 @@ public class UpstreamSignIn {
         store.putAuthorizationCode(authorizationCode);
         LOG.infov("Signed in {0} ({1}) through the organization's tenant for client {2}",
             identity.userPrincipalName(), identity.objectId(), pending.clientId());
-        return Response.status(Response.Status.FOUND).location(URI.create(AuthorizeEndpoint.buildRedirect(
-            pending.redirectUri(), pending.responseMode(), authorizationCode.code(), pending.state()))).build();
+        return AuthorizationResponse.code(pending.redirectUri(), pending.responseMode(), authorizationCode.code(),
+            pending.state());
     }
 
     /** Sends the person to the organization's tenant to sign in for a device code sign-in. */
@@ -231,13 +230,8 @@ public class UpstreamSignIn {
     }
 
     private Response redirectError(PendingSignIn pending, String error, String description) {
-        StringBuilder location = new StringBuilder(pending.redirectUri());
-        location.append("fragment".equals(pending.responseMode()) ? '#' : (pending.redirectUri().contains("?") ? '&' : '?'));
-        location.append("error=").append(encode(error)).append("&error_description=").append(encode(description));
-        if (pending.state() != null) {
-            location.append("&state=").append(encode(pending.state()));
-        }
-        return Response.status(Response.Status.FOUND).location(URI.create(location.toString())).build();
+        return AuthorizationResponse.error(pending.redirectUri(), pending.responseMode(), error, description,
+            pending.state());
     }
 
     static Response page(Response.Status status, String message) {
@@ -277,7 +271,4 @@ public class UpstreamSignIn {
         }
     }
 
-    private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
-    }
 }

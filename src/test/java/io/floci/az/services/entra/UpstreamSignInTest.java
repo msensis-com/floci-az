@@ -76,6 +76,29 @@ class UpstreamSignInTest {
     }
 
     @Test
+    void aClientAskingForFormPostGetsItsCodePostedAsTheAzureCliRequires() {
+        String verifier = "verifier-for-form-post-0123456789-abcdefghijklmnopqrstuvwxyz";
+        Response authorize = given().redirects().follow(false)
+            .queryParam("client_id", AccessSignIn.AZURE_CLI).queryParam("redirect_uri", AccessSignIn.REDIRECT_URI)
+            .queryParam("response_type", "code").queryParam("response_mode", "form_post")
+            .queryParam("scope", AccessSignIn.ARM_SCOPE).queryParam("state", "cli-state")
+            .queryParam("code_challenge", FakeEntraTenant.challenge(verifier))
+            .queryParam("code_challenge_method", "S256").when().get(AUTHORIZE_PATH);
+        Map<String, String> upstream = AccessSignIn.query(authorize.header("Location"));
+        String upstreamCode = FakeEntraTenant.running().signIn(OBJECT_ID, "robin@example.com", List.of(),
+            upstream.get("code_challenge"), upstream.get("nonce"));
+        Response callback = given().redirects().follow(false).queryParam("state", upstream.get("state"))
+            .queryParam("code", upstreamCode).when().get("/_floci/auth/callback");
+        assertEquals(200, callback.statusCode(), callback.asString());
+        String page = callback.asString();
+        assertTrue(page.contains("<form method=\"POST\" action=\"" + AccessSignIn.REDIRECT_URI + "\">"), page);
+        assertTrue(page.contains("name=\"state\" value=\"cli-state\""), page);
+        String code = page.replaceAll("(?s).*name=\"code\" value=\"([^\"]+)\".*", "$1");
+        Response token = AccessSignIn.redeem(new AccessSignIn.Code(code, verifier, AccessSignIn.ARM_SCOPE));
+        assertEquals(OBJECT_ID, BearerClaims.parse("Bearer " + token.path("access_token")).oid());
+    }
+
+    @Test
     void aCallbackCompletesItsSignInOnlyOnce() {
         Response authorize = given().redirects().follow(false)
             .queryParam("client_id", AccessSignIn.AZURE_CLI).queryParam("redirect_uri", AccessSignIn.REDIRECT_URI)

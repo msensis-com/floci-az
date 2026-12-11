@@ -7,8 +7,6 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
 
 import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +25,6 @@ public class AuthorizeEndpoint implements EntraEndpoint {
 
     private static final String PATH = "oauth2/v2.0/authorize";
     private static final List<String> RESPONSE_TYPES = List.of("code");
-    /** {@code form_post} is not served: the code always comes back on the redirect URL. */
-    private static final List<String> RESPONSE_MODES = List.of("query", "fragment");
 
     private final EntraStore store;
     private final DirectoryReader directory;
@@ -53,7 +49,7 @@ public class AuthorizeEndpoint implements EntraEndpoint {
     public void advertise(EntraRequest request, Map<String, Object> document) {
         document.put("authorization_endpoint", request.tenantBase() + "/" + PATH);
         document.put("response_types_supported", RESPONSE_TYPES);
-        document.put("response_modes_supported", RESPONSE_MODES);
+        document.put("response_modes_supported", AuthorizationResponse.MODES);
     }
 
     @Override
@@ -99,24 +95,6 @@ public class AuthorizeEndpoint implements EntraEndpoint {
                 user.id(), params.get("nonce"), params.get("state"),
                 Instant.now().plusSeconds(300)));
 
-        return Response.status(Response.Status.FOUND)
-                .location(URI.create(buildRedirect(redirectUri, responseMode, code, params.get("state"))))
-                .build();
-    }
-
-    /** Appends {@code code} and {@code state} as a query string ({@code response_mode=query}, the default) or fragment. */
-    static String buildRedirect(String redirectUri, String responseMode, String code, String state) {
-        StringBuilder location = new StringBuilder(redirectUri);
-        boolean fragment = "fragment".equals(responseMode);
-        location.append(fragment ? '#' : (redirectUri.contains("?") ? '&' : '?'));
-        location.append("code=").append(urlEncode(code));
-        if (state != null) {
-            location.append("&state=").append(urlEncode(state));
-        }
-        return location.toString();
-    }
-
-    private static String urlEncode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return AuthorizationResponse.code(redirectUri, responseMode, code, params.get("state"));
     }
 }

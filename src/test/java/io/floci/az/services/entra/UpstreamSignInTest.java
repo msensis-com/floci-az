@@ -214,6 +214,61 @@ class UpstreamSignInTest {
     }
 
     @Test
+    void theConsoleSignsPeopleInOnlyAtItsOwnCallbackAndRedeemsWithItsSecret() {
+        given().redirects().follow(false).queryParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .queryParam("redirect_uri", "http://localhost:8400/").queryParam("response_type", "code")
+            .when().get(AUTHORIZE_PATH).then().statusCode(400).body("error_description", containsString("AADSTS50011"));
+        Response authorize = given().redirects().follow(false)
+            .queryParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .queryParam("redirect_uri", AccessModeProfile.CONSOLE_REDIRECT_URI).queryParam("response_type", "code")
+            .queryParam("scope", "https://management.azure.com/.default openid offline_access")
+            .when().get(AUTHORIZE_PATH);
+        assertEquals(302, authorize.statusCode(), authorize.asString());
+        Map<String, String> upstream = AccessSignIn.query(authorize.header("Location"));
+        String upstreamCode = FakeEntraTenant.running().signIn(OBJECT_ID, "robin@example.com",
+            List.of(AccessModeProfile.ADMIN_GROUP), upstream.get("code_challenge"), upstream.get("nonce"));
+        Response callback = given().redirects().follow(false).queryParam("state", upstream.get("state"))
+            .queryParam("code", upstreamCode).when().get("/_floci/auth/callback");
+        String code = AccessSignIn.query(callback.header("Location")).get("code");
+        given().formParam("grant_type", "authorization_code").formParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .formParam("client_secret", "wrong").formParam("code", code)
+            .formParam("redirect_uri", AccessModeProfile.CONSOLE_REDIRECT_URI)
+            .when().post(TOKEN_PATH).then().statusCode(401).body("error_description", containsString("AADSTS7000215"));
+    }
+
+    @Test
+    void theConsoleRedeemsItsCodeWithItsSecret() {
+        Response authorize = given().redirects().follow(false)
+            .queryParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .queryParam("redirect_uri", AccessModeProfile.CONSOLE_REDIRECT_URI).queryParam("response_type", "code")
+            .queryParam("scope", "https://management.azure.com/.default openid offline_access")
+            .when().get(AUTHORIZE_PATH);
+        Map<String, String> upstream = AccessSignIn.query(authorize.header("Location"));
+        String upstreamCode = FakeEntraTenant.running().signIn(OBJECT_ID, "robin@example.com",
+            List.of(AccessModeProfile.ADMIN_GROUP), upstream.get("code_challenge"), upstream.get("nonce"));
+        Response callback = given().redirects().follow(false).queryParam("state", upstream.get("state"))
+            .queryParam("code", upstreamCode).when().get("/_floci/auth/callback");
+        String code = AccessSignIn.query(callback.header("Location")).get("code");
+        Response token = given().formParam("grant_type", "authorization_code")
+            .formParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .formParam("client_secret", AccessModeProfile.CONSOLE_CLIENT_SECRET).formParam("code", code)
+            .formParam("redirect_uri", AccessModeProfile.CONSOLE_REDIRECT_URI)
+            .formParam("scope", "https://management.azure.com/.default openid offline_access")
+            .when().post(TOKEN_PATH);
+        assertEquals(200, token.statusCode(), token.asString());
+        BearerClaims claims = BearerClaims.parse("Bearer " + token.path("access_token"));
+        assertEquals("https://management.azure.com", claims.values().get("aud"));
+        assertEquals(List.of(AccessModeProfile.ADMIN_GROUP), claims.values().get("groups"));
+        String refreshed = given().formParam("grant_type", "refresh_token")
+            .formParam("client_id", AccessModeProfile.CONSOLE_CLIENT_ID)
+            .formParam("client_secret", AccessModeProfile.CONSOLE_CLIENT_SECRET)
+            .formParam("refresh_token", (String) token.path("refresh_token"))
+            .formParam("scope", "https://storage.azure.com/.default offline_access")
+            .when().post(TOKEN_PATH).then().statusCode(200).extract().path("access_token");
+        assertEquals("https://storage.azure.com", BearerClaims.parse("Bearer " + refreshed).values().get("aud"));
+    }
+
+    @Test
     void thePasswordGrantIsRefused() {
         given().formParam("grant_type", "password").formParam("client_id", AccessSignIn.AZURE_CLI)
             .formParam("username", "dev-user@floci-az.local").formParam("password", "x")

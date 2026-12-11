@@ -448,6 +448,11 @@ floci-az:
       # client-secret:              # FLOCI_AZ_ACCESS_UPSTREAM_CLIENT_SECRET
     personal-subscriptions: true    # each person owns a subscription of their own
     session-lifetime: P1D           # a sign-in's refresh token ends this long after it, however often it is used
+    console:                        # the web console as a client of floci-az (its FLOCI_CONSOLE_SIGNIN=floci-az)
+      # client-id:                  # FLOCI_AZ_ACCESS_CONSOLE_CLIENT_ID
+      # client-secret:              # FLOCI_AZ_ACCESS_CONSOLE_CLIENT_SECRET
+      # redirect-uri:               # FLOCI_AZ_ACCESS_CONSOLE_REDIRECT_URI, e.g. https://host/console/auth/callback
+      path: /console/               # where a browser opening / is sent
     # teams:                        # each group's members own its subscription (list it under floci-az.subscriptions)
     #   - subscription-id: <id>
     #     group-id: <Entra group object id>

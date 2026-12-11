@@ -244,6 +244,11 @@ public class AzureRoutingFilter {
         if (wantsConsolePage(requestContext.getMethod(), requestContext.getUriInfo().getPath(),
                 requestUri.getRawQuery(), httpHeaders.getHeaderString(HttpHeaders.ACCEPT),
                 isAccountHost(requestUri.getHost()))) {
+            if (accessGate.enabled() && config.access().console().clientId().filter(id -> !id.isBlank()).isPresent()) {
+                // Access mode with the web console signing people in: a browser opening floci-az goes to the console.
+                return Uni.createFrom().item(Response.status(Response.Status.FOUND)
+                    .header(HttpHeaders.LOCATION, config.access().console().path()).build());
+            }
             Optional<Response> refused = accessGate.checkEmulatorPath(CONSOLE_PAGE_PATH,
                 httpHeaders.getHeaderString(HttpHeaders.AUTHORIZATION));
             if (refused.isPresent()) {

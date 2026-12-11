@@ -7,6 +7,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -79,6 +81,17 @@ public class ClientAuthenticator {
             return reject(AadstsError.MISSING_REQUIRED_PARAMETER, "client_id");
         }
         boolean accessMode = config.access().enabled();
+        if (accessMode && isConsole(clientId)) {
+            // The web console is a confidential client known by configuration, with no app registration here.
+            String expected = config.access().console().clientSecret().orElse("");
+            String presented = credentials.clientSecret();
+            if (presented == null) {
+                return reject(AadstsError.MISSING_CLIENT_CREDENTIAL);
+            }
+            return !expected.isEmpty() && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                    presented.getBytes(StandardCharsets.UTF_8))
+                ? Optional.empty() : reject(AadstsError.INVALID_CLIENT_SECRET, clientId);
+        }
         if (accessMode && credentials.assertion()) {
             return reject(AadstsError.CLIENT_ASSERTION_UNVERIFIED);
         }
@@ -115,6 +128,11 @@ public class ClientAuthenticator {
             return reject(AadstsError.MISSING_CLIENT_CREDENTIAL);
         }
         return Optional.empty();
+    }
+
+    /** Whether {@code clientId} is the web console's, as {@code access.console.client-id} names it. */
+    private boolean isConsole(String clientId) {
+        return config.access().console().clientId().filter(id -> !id.isBlank()).map(clientId::equals).orElse(false);
     }
 
     private void warnIfUnregistered(ClientCredentials credentials, TenantRef tenant) {

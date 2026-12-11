@@ -51,6 +51,9 @@ public class UpstreamSignIn {
 
     private final boolean enabled;
     private final Set<String> publicClients;
+    /** The web console's client id and callback ({@code access.console}); null when no console is configured. */
+    private final String consoleClientId;
+    private final String consoleRedirectUri;
     private final EntraStore store;
     private final GraphDirectoryStore directoryStore;
     private final DirectoryReader directory;
@@ -62,6 +65,8 @@ public class UpstreamSignIn {
                           DirectoryReader directory, UpstreamIdentityProvider upstream) {
         this.enabled = config.access().enabled();
         this.publicClients = Set.copyOf(config.access().publicClients());
+        this.consoleClientId = config.access().console().clientId().filter(id -> !id.isBlank()).orElse(null);
+        this.consoleRedirectUri = config.access().console().redirectUri().filter(uri -> !uri.isBlank()).orElse(null);
         this.store = store;
         this.directoryStore = directoryStore;
         this.directory = directory;
@@ -78,6 +83,10 @@ public class UpstreamSignIn {
      * emulator's directory lists, or a loopback address for one of {@code access.public-clients}.
      */
     public boolean clientMayRedirect(String directoryTenantId, String clientId, String redirectUri) {
+        if (consoleClientId != null && consoleClientId.equals(clientId)) {
+            // The web console gets its codes at its own callback, and nowhere else.
+            return consoleRedirectUri != null && consoleRedirectUri.equals(redirectUri);
+        }
         for (String platform : List.of("web", "spa", "publicClient")) {
             if (directory.hasRedirectUri(directoryTenantId, clientId, platform, redirectUri)) {
                 return true;

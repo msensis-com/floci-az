@@ -1167,6 +1167,26 @@ public interface EmulatorConfig {
          */
         @WithDefault("P1D")
         Duration sessionLifetime();
+
+        /** The web console, when it runs as a client of this floci-az (the console's {@code FLOCI_CONSOLE_SIGNIN}). */
+        ConsoleClientConfig console();
+    }
+
+    /**
+     * {@code floci-az.access.console}: the web console as a confidential client of floci-az's Entra ID. It signs people
+     * in through {@code /authorize} at {@code redirect-uri} only, and redeems codes with {@code client-secret}.
+     */
+    interface ConsoleClientConfig {
+        Optional<String> clientId();
+
+        Optional<String> clientSecret();
+
+        /** The console's callback, such as {@code https://azure.example.com/console/auth/callback}. */
+        Optional<String> redirectUri();
+
+        /** Where a browser opening floci-az's root is sent, when the console is configured. */
+        @WithDefault("/console/")
+        String path();
     }
 
     /** {@code floci-az.access.teams[n]}: an Entra group whose members own a subscription. */

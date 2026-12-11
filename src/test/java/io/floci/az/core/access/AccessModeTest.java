@@ -51,8 +51,9 @@ class AccessModeTest {
     }
 
     @Test
-    void theConsolePageNeedsTheAdminGroup() {
-        given().accept("text/html").when().get("/").then().statusCode(401);
+    void aBrowserOpeningTheRootIsSentToTheConsole() {
+        given().redirects().follow(false).accept("text/html").when().get("/").then().statusCode(302)
+            .header("Location", "/console/");
     }
 
     @Test

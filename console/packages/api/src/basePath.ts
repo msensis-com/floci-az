@@ -14,8 +14,9 @@ type Fetch<S> = (request: Request, server?: S) => Response | Promise<Response>
 
 /**
  * Hands `fetch` the request with `basePath` taken off its path. The bare prefix redirects to
- * the prefix with a trailing slash, so relative asset URLs resolve under it; a path outside
- * the prefix is not the console's.
+ * the prefix with a trailing slash, so relative asset URLs resolve under it. A path without the
+ * prefix is served as it is: a proxy that routes on the prefix may strip it before forwarding
+ * (NetBird does), and the console answers the same either way.
  */
 export function withBasePath<S>(fetch: Fetch<S>, basePath: string): Fetch<S> {
     if (!basePath) return fetch
@@ -25,7 +26,7 @@ export function withBasePath<S>(fetch: Fetch<S>, basePath: string): Fetch<S> {
             return new Response(null, {status: 308, headers: {location: `${basePath}/${url.search}`}})
         }
         if (!url.pathname.startsWith(`${basePath}/`)) {
-            return new Response('Not Found', {status: 404})
+            return fetch(request, server)
         }
         url.pathname = url.pathname.slice(basePath.length)
         return fetch(new Request(url, request), server)

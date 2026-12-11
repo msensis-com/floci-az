@@ -20,13 +20,22 @@ describe('basePath', () => {
         expect(seen).toEqual(['/api/health?x=1', '/'])
     })
 
-    test('redirects the bare prefix and refuses paths outside it', async () => {
+    test('redirects the bare prefix', async () => {
         const fetch = withBasePath(() => new Response('ok'), '/console')
         const bare = await fetch(new Request('http://host/console'))
         expect(bare.status).toBe(308)
         expect(bare.headers.get('location')).toBe('/console/')
-        expect((await fetch(new Request('http://host/consoleother'))).status).toBe(404)
-        expect((await fetch(new Request('http://host/api/health'))).status).toBe(404)
+    })
+
+    test('serves a path a proxy already stripped the prefix from as it is', async () => {
+        const seen: string[] = []
+        const fetch = withBasePath((request: Request) => {
+            seen.push(new URL(request.url).pathname)
+            return new Response('ok')
+        }, '/console')
+        await fetch(new Request('http://host/api/health'))
+        await fetch(new Request('http://host/'))
+        expect(seen).toEqual(['/api/health', '/'])
     })
 
     test('serves at the root when no prefix is set', async () => {

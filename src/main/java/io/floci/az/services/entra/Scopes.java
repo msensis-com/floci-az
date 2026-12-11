@@ -2,6 +2,7 @@ package io.floci.az.services.entra;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.Optional;
 import java.util.Set;
 
 /** Reads the audience and the {@code scp} claim out of a {@code scope} (or v1 {@code resource}) value. */
@@ -34,6 +35,26 @@ final class Scopes {
         }
         return String.join(" ", Arrays.stream(scope.trim().split("\\s+"))
                 .filter(value -> !"offline_access".equals(value)).toList());
+    }
+
+    /**
+     * The resource a delegated token is for, as Entra decides it: the first requested scope that is not an OIDC one,
+     * without its {@code /.default} or permission name ({@code https://management.core.windows.net//.default} is
+     * for {@code https://management.core.windows.net/}). Empty when only OIDC scopes were requested.
+     */
+    static Optional<String> delegatedAudience(String scope) {
+        for (String value : values(scope)) {
+            if (OIDC_RESERVED.contains(value)) {
+                continue;
+            }
+            if (value.endsWith("/.default")) {
+                return Optional.of(value.substring(0, value.length() - "/.default".length()));
+            }
+            int lastSlash = value.lastIndexOf('/');
+            boolean hasPermission = lastSlash > value.indexOf("://") + 2 && lastSlash < value.length() - 1;
+            return Optional.of(hasPermission ? value.substring(0, lastSlash) : value);
+        }
+        return Optional.empty();
     }
 
     /** The first requested scope, or the base URL when none was sent. */

@@ -83,6 +83,28 @@ public final class EntraModels {
         Instant expiresAt
     ) {}
 
+    /**
+     * A sign-in handed to the real Entra tenant in access mode, waiting for its callback. {@code key} is the
+     * {@code state} sent upstream; the client's own request is kept to finish it the way {@code /authorize} would
+     * have. {@code upstreamNonce} and {@code upstreamVerifier} bind the upstream ID token and code to this sign-in.
+     */
+    public record PendingSignIn(
+        String key,
+        String tenantId,
+        String directoryTenantId,
+        String clientId,
+        String redirectUri,
+        String responseMode,
+        String scope,
+        String state,
+        String nonce,
+        String codeChallenge,
+        String codeChallengeMethod,
+        String upstreamNonce,
+        String upstreamVerifier,
+        Instant expiresAt
+    ) {}
+
     /** Refresh consent; only a SHA-256 digest of its opaque bearer token is stored as the key. */
     public record RefreshToken(String tenantId, String directoryTenantId, String clientId, String userObjectId,
                                String scope, boolean confidentialClient, boolean spa, Instant expiresAt) {}

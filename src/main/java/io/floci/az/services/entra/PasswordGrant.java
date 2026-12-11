@@ -37,6 +37,10 @@ public class PasswordGrant implements GrantHandler {
 
     @Override
     public Response handle(TokenRequest request) {
+        if (config.access().enabled()) {
+            // A password here would be checked against the emulator's directory, not the organization's tenant.
+            return responses.error(AadstsError.PASSWORD_GRANT_DISABLED);
+        }
         boolean enforced = config.userCredentialsValidated();
         if (enforced) {
             for (String required : new String[]{"username", "password", "client_id"}) {

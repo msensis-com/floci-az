@@ -19,7 +19,8 @@ import java.util.UUID;
  * {@code GET /{tenant}/oauth2/v2.0/authorize}: the first leg of the authorization code flow, local
  * dev shaped. There is no consent screen: the request is approved for a seeded user (selected by
  * {@code login_hint}, the dev user otherwise) and redirected straight back with a code that
- * {@link AuthorizationCodeGrant} redeems.
+ * {@link AuthorizationCodeGrant} redeems. In access mode the person signs in at the organization's real
+ * tenant instead ({@link UpstreamSignIn}), and the code comes back from its callback.
  */
 @ApplicationScoped
 public class AuthorizeEndpoint implements EntraEndpoint {
@@ -32,12 +33,15 @@ public class AuthorizeEndpoint implements EntraEndpoint {
     private final EntraStore store;
     private final DirectoryReader directory;
     private final EntraResponses responses;
+    private final UpstreamSignIn upstreamSignIn;
 
     @Inject
-    public AuthorizeEndpoint(EntraStore store, DirectoryReader directory, EntraResponses responses) {
+    public AuthorizeEndpoint(EntraStore store, DirectoryReader directory, EntraResponses responses,
+                             UpstreamSignIn upstreamSignIn) {
         this.store = store;
         this.directory = directory;
         this.responses = responses;
+        this.upstreamSignIn = upstreamSignIn;
     }
 
     @Override
@@ -72,6 +76,13 @@ public class AuthorizeEndpoint implements EntraEndpoint {
         }
 
         String directoryTenantId = request.directoryTenantId();
+        if (upstreamSignIn.enabled()) {
+            // Access mode: only a client the directory knows gets a code, and only at a redirect URI it may use.
+            if (!upstreamSignIn.clientMayRedirect(directoryTenantId, clientId, redirectUri)) {
+                return responses.error(AadstsError.REDIRECT_URI_NOT_REGISTERED, redirectUri, clientId);
+            }
+            return upstreamSignIn.start(request, params, clientId, redirectUri, responseMode);
+        }
         DirectoryUser user = (loginHint == null
                 ? Optional.<DirectoryUser>empty()
                 : directory.userByPrincipalName(directoryTenantId, loginHint))
@@ -94,7 +105,7 @@ public class AuthorizeEndpoint implements EntraEndpoint {
     }
 
     /** Appends {@code code} and {@code state} as a query string ({@code response_mode=query}, the default) or fragment. */
-    private static String buildRedirect(String redirectUri, String responseMode, String code, String state) {
+    static String buildRedirect(String redirectUri, String responseMode, String code, String state) {
         StringBuilder location = new StringBuilder(redirectUri);
         boolean fragment = "fragment".equals(responseMode);
         location.append(fragment ? '#' : (redirectUri.contains("?") ? '&' : '?'));

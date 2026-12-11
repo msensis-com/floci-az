@@ -89,6 +89,18 @@ class AadstsCatalogGoldenTest {
                 new Entry(7000218, "invalid_client", 401,
                         "The request body must contain the following parameter: 'client_assertion' or "
                                 + "'client_secret'."));
+        GOLDEN.put(AadstsError.REDIRECT_URI_NOT_REGISTERED,
+                new Entry(50011, "invalid_request", 400,
+                        "The redirect URI '%s' specified in the request does not match the redirect URIs configured "
+                                + "for the application '%s'."));
+        GOLDEN.put(AadstsError.CLIENT_ASSERTION_UNVERIFIED,
+                new Entry(700027, "invalid_client", 401,
+                        "Client assertion failed signature validation: this emulator cannot verify client "
+                                + "assertions, so in access mode a client authenticates with a client secret."));
+        GOLDEN.put(AadstsError.PASSWORD_GRANT_DISABLED,
+                new Entry(7000218, "unsupported_grant_type", 400,
+                        "The resource owner password grant is not served in access mode: sign in through /authorize "
+                                + "or the device code flow, where the organization's Entra ID tenant authenticates you."));
         GOLDEN.put(AadstsError.SERIALISATION_FAILED,
                 new Entry(50000, "server_error", 500, "serialisation failed"));
     }

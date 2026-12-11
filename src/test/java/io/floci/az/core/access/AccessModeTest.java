@@ -1,10 +1,13 @@
 package io.floci.az.core.access;
 
 import io.floci.az.testing.AccessModeProfile;
+import io.floci.az.testing.AccessSignIn;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
@@ -14,15 +17,13 @@ import static org.hamcrest.Matchers.equalTo;
 @DisplayName("Access mode: every request needs a credential the emulator verifies")
 class AccessModeTest {
 
-    private static final String TENANT = "00000000-0000-0000-0000-000000000002";
-    private static final String DEV_CLIENT_ID = "11111111-1111-1111-1111-111111111111";
-
     private static String token() {
-        return given().formParam("grant_type", "client_credentials").formParam("client_id", DEV_CLIENT_ID)
-            .formParam("client_secret", "floci-az-dev-secret")
-            .formParam("scope", "https://management.azure.com/.default")
-            .when().post("/" + TENANT + "/oauth2/v2.0/token")
-            .then().statusCode(200).extract().path("access_token");
+        return AccessSignIn.armToken("5d9c2f1e-0000-4000-8000-00000000aaaa", "pat@example.com", List.of("other-group"));
+    }
+
+    private static String adminToken() {
+        return AccessSignIn.armToken("5d9c2f1e-0000-4000-8000-00000000bbbb", "admin@example.com",
+            List.of(AccessModeProfile.ADMIN_GROUP));
     }
 
     @Test
@@ -42,6 +43,11 @@ class AccessModeTest {
     void anEmulatorEndpointNeedsTheAdminGroupNotJustAValidToken() {
         given().header("Authorization", "Bearer " + token()).when().get("/_floci/info").then().statusCode(403)
             .body("error.code", equalTo("AuthorizationFailed"));
+    }
+
+    @Test
+    void aMemberOfTheAdminGroupMayUseTheEmulatorEndpoints() {
+        given().header("Authorization", "Bearer " + adminToken()).when().get("/_floci/info").then().statusCode(200);
     }
 
     @Test

@@ -51,6 +51,15 @@ public enum AadstsError {
                     + "for your app or consider using certificate credentials for added security."),
     MISSING_CLIENT_CREDENTIAL(7000218, "invalid_client", 401,
             "The request body must contain the following parameter: 'client_assertion' or 'client_secret'."),
+    REDIRECT_URI_NOT_REGISTERED(50011, "invalid_request", 400,
+            "The redirect URI '%s' specified in the request does not match the redirect URIs configured for the "
+                    + "application '%s'."),
+    CLIENT_ASSERTION_UNVERIFIED(700027, "invalid_client", 401,
+            "Client assertion failed signature validation: this emulator cannot verify client assertions, so in "
+                    + "access mode a client authenticates with a client secret."),
+    PASSWORD_GRANT_DISABLED(7000218, "unsupported_grant_type", 400,
+            "The resource owner password grant is not served in access mode: sign in through /authorize or the "
+                    + "device code flow, where the organization's Entra ID tenant authenticates you."),
     SERIALISATION_FAILED(50000, "server_error", 500, "serialisation failed");
 
     private final int code;

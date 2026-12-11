@@ -5,6 +5,7 @@ import io.floci.az.core.JacksonConfig;
 import io.floci.az.core.Resettable;
 import io.floci.az.core.StoredObject;
 import io.floci.az.services.entra.EntraModels.AuthorizationCode;
+import io.floci.az.services.entra.EntraModels.PendingSignIn;
 import io.floci.az.services.entra.EntraModels.RefreshToken;
 import io.floci.az.services.entra.EntraModels.Tenant;
 import io.floci.core.storage.StorageBackend;
@@ -40,6 +41,7 @@ public class EntraStore implements Resettable {
 
     private static final String TENANT_PREFIX     = "tenant:";
     private static final String AUTHCODE_PREFIX   = "authcode:";
+    private static final String PENDING_PREFIX    = "pending:";
     private static final String REFRESH_PREFIX = "refresh:";
 
     /** Well-known dev credentials, documented so SDK clients can authenticate with no setup. */
@@ -94,7 +96,8 @@ public class EntraStore implements Resettable {
     public synchronized void clear() {
         Set<String> doomed = new HashSet<>();
         for (String key : Set.copyOf(store.keys())) {
-            if (key.startsWith(TENANT_PREFIX) || key.startsWith(AUTHCODE_PREFIX) || key.startsWith(REFRESH_PREFIX)) {
+            if (key.startsWith(TENANT_PREFIX) || key.startsWith(AUTHCODE_PREFIX) || key.startsWith(REFRESH_PREFIX)
+                    || key.startsWith(PENDING_PREFIX)) {
                 doomed.add(key);
             }
         }
@@ -125,6 +128,19 @@ public class EntraStore implements Resettable {
         Optional<StoredObject> stored = store.get(key);
         stored.ifPresent(obj -> store.delete(key));
         return stored.map(obj -> parse(obj.data(), AuthorizationCode.class, obj.key()));
+    }
+
+    /** Stores a sign-in handed to the real tenant until its callback returns. */
+    public void putPendingSignIn(PendingSignIn pending) {
+        write(PENDING_PREFIX + pending.key(), pending);
+    }
+
+    /** Removes the pending sign-in and returns it, so one callback completes it at most once. */
+    public synchronized Optional<PendingSignIn> consumePendingSignIn(String key) {
+        String storeKey = PENDING_PREFIX + key;
+        Optional<StoredObject> stored = store.get(storeKey);
+        stored.ifPresent(obj -> store.delete(storeKey));
+        return stored.map(obj -> parse(obj.data(), PendingSignIn.class, obj.key()));
     }
 
     public synchronized String issueRefreshToken(RefreshToken grant) {

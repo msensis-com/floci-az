@@ -103,12 +103,14 @@ public class GraphDirectoryStore implements Resettable {
     private final StorageBackend<String, StoredObject> store;
     private final String defaultTenantId;
     private final String seedFile;
+    /** Whether the public dev app, user and group are seeded: never in access mode, where their secret is known. */
+    private final boolean seedDevFixtures;
     private final ObjectMapper mapper = JacksonConfig.jsonMapper();
 
     @Inject
     public GraphDirectoryStore(StorageFactory storageFactory, EmulatorConfig config) {
         this(storageFactory.create("entra"), config.services().entra().defaultTenantId(),
-                config.services().entra().seedFile().orElse(null));
+                config.services().entra().seedFile().orElse(null), !config.access().enabled());
     }
 
     GraphDirectoryStore(StorageBackend<String, StoredObject> store, String defaultTenantId) {
@@ -116,9 +118,15 @@ public class GraphDirectoryStore implements Resettable {
     }
 
     GraphDirectoryStore(StorageBackend<String, StoredObject> store, String defaultTenantId, String seedFile) {
+        this(store, defaultTenantId, seedFile, true);
+    }
+
+    GraphDirectoryStore(StorageBackend<String, StoredObject> store, String defaultTenantId, String seedFile,
+                        boolean seedDevFixtures) {
         this.store = store;
         this.defaultTenantId = defaultTenantId;
         this.seedFile = seedFile;
+        this.seedDevFixtures = seedDevFixtures;
     }
 
     /** A located object and the key it was read from. */
@@ -136,6 +144,12 @@ public class GraphDirectoryStore implements Resettable {
     @PostConstruct
     void seed() {
         String tenantId = defaultTenantId;
+        if (!seedDevFixtures) {
+            if (seedFile != null) {
+                DirectorySeed.load(Path.of(seedFile), defaultTenantId, this);
+            }
+            return;
+        }
         if (findByAlternateKey(tenantId, DirectoryEntitySet.APPLICATIONS, "appId", EntraStore.DEV_CLIENT_ID).isEmpty()) {
             ObjectNode credential = mapper.createObjectNode();
             credential.put("keyId", "dev");

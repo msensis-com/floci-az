@@ -2,6 +2,7 @@ package io.floci.az.testing;
 
 import io.quarkus.test.junit.QuarkusTestProfile;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,5 +21,11 @@ public class AccessModeProfile implements QuarkusTestProfile {
             "floci-az.access.admin-group", ADMIN_GROUP,
             "floci-az.services.signalr.access-key", "dGVzdC1vbmx5LXNpZ25hbHIta2V5LWZvci1hY2Nlc3M=",
             "floci-az.services.managed-identity.app-service-header-secret", "test-only-msi-secret");
+    }
+
+    /** The organization's tenant, faked: sign-in in access mode always goes through it. */
+    @Override
+    public List<TestResourceEntry> testResources() {
+        return List.of(new TestResourceEntry(FakeEntraTenant.class));
     }
 }

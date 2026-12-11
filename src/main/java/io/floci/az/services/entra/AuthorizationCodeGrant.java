@@ -31,10 +31,13 @@ public class AuthorizationCodeGrant implements GrantHandler {
     private final DirectoryReader directory;
     private final EntraResponses responses;
     private final ClientAuthenticator authenticator;
+    private final UserTokenClaims userClaims;
 
     @Inject
     public AuthorizationCodeGrant(TokenIssuer tokenIssuer, EntraStore store, DirectoryReader directory,
-                                  EntraResponses responses, ClientAuthenticator authenticator) {
+                                  EntraResponses responses, ClientAuthenticator authenticator,
+                                  UserTokenClaims userClaims) {
+        this.userClaims = userClaims;
         this.tokenIssuer = tokenIssuer;
         this.store = store;
         this.directory = directory;
@@ -88,10 +91,14 @@ public class AuthorizationCodeGrant implements GrantHandler {
         }
         String scp = Scopes.normalize(authCode.scope());
         String accessAudience = request.v2() ? appId : Scopes.firstScope(authCode.scope(), request.baseUrl());
+        if (request.v2() && userClaims.accessMode()) {
+            // Access mode checks every token's audience, so it is the resource asked for, as Entra issues it.
+            accessAudience = Scopes.delegatedAudience(authCode.scope()).orElse(appId);
+        }
         String accessToken = tokenIssuer.issue(new TokenIssuer.TokenSpec(
                 request.tenantId(), request.issuer(), accessAudience, user.id(), user.id(), appId,
                 Scopes.delegatedScopes(authCode.scope()), request.tokenVersion(), null, request.lifetimeSeconds()),
-                TokenIssuer.userClaims(request.tokenVersion(), user.userPrincipalName()));
+                userClaims.of(request.tokenVersion(), request.directoryTenantId(), user.id(), user.userPrincipalName()));
         // The ID token audience is always the client id, whatever the API version: that is OIDC, not Azure.
         String idToken = Scopes.values(authCode.scope()).contains("openid") ? tokenIssuer.issueIdToken(new TokenIssuer.TokenSpec(
                 request.tenantId(), request.issuer(), appId, user.id(), user.id(), appId, scp,

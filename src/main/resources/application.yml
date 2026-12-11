@@ -441,6 +441,11 @@ floci-az:
     enabled: false                  # FLOCI_AZ_ACCESS_ENABLED
     # admin-group: <Entra group object id>   # FLOCI_AZ_ACCESS_ADMIN_GROUP
     internal-networks: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    upstream:                       # the real Entra tenant people sign in with; required in access mode
+      authority: https://login.microsoftonline.com
+      # tenant-id:                  # FLOCI_AZ_ACCESS_UPSTREAM_TENANT_ID
+      # client-id:                  # FLOCI_AZ_ACCESS_UPSTREAM_CLIENT_ID
+      # client-secret:              # FLOCI_AZ_ACCESS_UPSTREAM_CLIENT_SECRET
   auth:
     # Not enforced yet: every value behaves like dev. Storage account key signatures are
     # checked through parity-overrides.strict-storage-keys; every SAS the Blob service

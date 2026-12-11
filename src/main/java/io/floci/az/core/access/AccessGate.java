@@ -34,9 +34,12 @@ public class AccessGate {
 
     private static final Logger LOG = Logger.getLogger(AccessGate.class);
 
-    /** Emulator endpoints anyone may read: liveness, readiness, and the public certificate a client trusts. */
+    /**
+     * Emulator endpoints anyone may use: liveness, readiness, the public certificate a client trusts, and the
+     * callback the organization's tenant returns a person to after they sign in.
+     */
     static final Set<String> PUBLIC_EMULATOR_PATHS = Set.of(
-        "health", "ready", "_floci/health", "_floci/tls-cert", "_floci/ca.pem");
+        "health", "ready", "_floci/health", "_floci/tls-cert", "_floci/ca.pem", "_floci/auth/callback");
 
     /** Headers a reverse proxy adds, which a caller on the internal network has no reason to send. */
     private static final List<String> FORWARDING_HEADERS = List.of("X-Forwarded-For", "Forwarded", "X-Real-IP");

@@ -10,6 +10,7 @@ import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 
@@ -78,6 +79,26 @@ public class AccessModeStartupCheck {
             problems.add("services.managed-identity.app-service-header-secret is the public default; set "
                 + "FLOCI_AZ_SERVICES_MANAGED_IDENTITY_APP_SERVICE_HEADER_SECRET to a random value");
         }
+        EmulatorConfig.UpstreamConfig upstream = config.access().upstream();
+        for (String missing : missingUpstreamSettings(upstream)) {
+            problems.add("access.upstream." + missing + " is not set; set FLOCI_AZ_ACCESS_UPSTREAM_"
+                + missing.toUpperCase(Locale.ROOT).replace('-', '_')
+                + " to the organization's Entra ID tenant and floci-az's app registration in it");
+        }
         return problems;
+    }
+
+    private static List<String> missingUpstreamSettings(EmulatorConfig.UpstreamConfig upstream) {
+        List<String> missing = new ArrayList<>();
+        if (upstream.tenantId().filter(value -> !value.isBlank()).isEmpty()) {
+            missing.add("tenant-id");
+        }
+        if (upstream.clientId().filter(value -> !value.isBlank()).isEmpty()) {
+            missing.add("client-id");
+        }
+        if (upstream.clientSecret().filter(value -> !value.isBlank()).isEmpty()) {
+            missing.add("client-secret");
+        }
+        return missing;
     }
 }

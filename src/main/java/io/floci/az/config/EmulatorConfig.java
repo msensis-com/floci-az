@@ -1133,6 +1133,34 @@ public interface EmulatorConfig {
          */
         @WithDefault("127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
         List<String> internalNetworks();
+
+        /** The real Microsoft Entra ID tenant people sign in with. Required in access mode. */
+        UpstreamConfig upstream();
+
+        /**
+         * Public clients (no secret) that may sign people in through a loopback redirect
+         * ({@code http://localhost:port}) without an app registration in the emulator's directory: by default the
+         * Azure CLI (also azd's and the Azure SDKs' default), Azure PowerShell, VS Code and Visual Studio.
+         */
+        @WithDefault("04b07795-8ddb-461a-bbee-02f9e1bf7b46,1950a258-227b-4e31-a9cf-717495945fc2,"
+            + "04f0c124-f2bc-4f59-8241-bf6df9866bbd,872cd9fa-d31f-45e0-9eab-6e460a02d1f1")
+        List<String> publicClients();
+    }
+
+    /**
+     * {@code floci-az.access.upstream}: the app registration in the real tenant that floci-az signs people in
+     * through. Its web redirect URI is {@code {base-url}/_floci/auth/callback}, and it emits the {@code groups}
+     * claim in ID tokens.
+     */
+    interface UpstreamConfig {
+        @WithDefault("https://login.microsoftonline.com")
+        String authority();
+
+        Optional<String> tenantId();
+
+        Optional<String> clientId();
+
+        Optional<String> clientSecret();
     }
 
     interface AuthConfig {

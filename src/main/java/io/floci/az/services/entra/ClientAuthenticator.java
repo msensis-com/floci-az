@@ -78,6 +78,16 @@ public class ClientAuthenticator {
         if (clientId == null) {
             return reject(AadstsError.MISSING_REQUIRED_PARAMETER, "client_id");
         }
+        boolean accessMode = config.access().enabled();
+        if (accessMode && credentials.assertion()) {
+            return reject(AadstsError.CLIENT_ASSERTION_UNVERIFIED);
+        }
+        if (accessMode && !needsCredential && credentials.clientSecret() == null
+                && config.access().publicClients().contains(clientId)) {
+            // A public client such as the Azure CLI has no secret and no app registration here; access mode lets it
+            // redeem what the organization's tenant signed a person in for.
+            return Optional.empty();
+        }
         Optional<DirectoryApplication> app = directory.applicationByAppId(tenant.directoryTenantId(), clientId);
         if (app.isEmpty()) {
             return reject(AadstsError.APPLICATION_NOT_FOUND, clientId, tenant.tenantId());

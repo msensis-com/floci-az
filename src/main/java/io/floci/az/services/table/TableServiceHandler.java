@@ -10,6 +10,7 @@ import io.floci.az.core.ServiceRoutes;
 import io.floci.az.core.SignedIdentifiers;
 import io.floci.az.core.StoredObject;
 import io.floci.az.core.XmlBuilder;
+import io.floci.az.core.access.AccessPolicy;
 import io.floci.az.core.auth.AuthenticationFailed;
 import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
@@ -84,6 +85,16 @@ public class TableServiceHandler implements AzureServiceHandler, Resettable {
     @Override
     public boolean enabled(String serviceType) {
         return config.services().table().enabled();
+    }
+
+    @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.VERIFIED;
+    }
+
+    @Override
+    public Set<String> tokenAudiences(String serviceType) {
+        return Set.of("https://storage.azure.com");
     }
 
 

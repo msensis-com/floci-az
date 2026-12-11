@@ -94,7 +94,8 @@ public class RouteDispatcher {
                     Invocation invocation) {
         // DIRECT is the only invocation that skips the ARM request gate; every other one runs it.
         Optional<Response> refused = accessGate.checkServiceRequest(handler.accessPolicy(serviceType),
-            invocation != DIRECT, serviceType, ctx.headers().getHeaderString(HttpHeaders.AUTHORIZATION));
+            invocation != DIRECT, serviceType, ctx.headers().getHeaderString(HttpHeaders.AUTHORIZATION),
+            handler.tokenAudiences(serviceType));
         if (refused.isPresent()) {
             return refused.get();
         }

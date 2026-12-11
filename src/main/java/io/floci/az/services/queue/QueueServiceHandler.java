@@ -11,6 +11,7 @@ import io.floci.az.core.SignedIdentifiers;
 import io.floci.az.core.StoredObject;
 import io.floci.az.core.XmlBuilder;
 import io.floci.az.core.XmlUtils;
+import io.floci.az.core.access.AccessPolicy;
 import io.floci.az.core.auth.AuthenticationFailed;
 import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
@@ -41,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
@@ -98,6 +100,16 @@ public class QueueServiceHandler implements AzureServiceHandler, Resettable {
     @Override
     public boolean enabled(String serviceType) {
         return config.services().queue().enabled();
+    }
+
+    @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.VERIFIED;
+    }
+
+    @Override
+    public Set<String> tokenAudiences(String serviceType) {
+        return Set.of("https://storage.azure.com");
     }
 
 

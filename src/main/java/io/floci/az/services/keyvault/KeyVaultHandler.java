@@ -8,6 +8,7 @@ import io.floci.az.core.RequestUrls;
 import io.floci.az.core.Resettable;
 import io.floci.az.core.ServiceRoutes;
 import io.floci.az.core.StoredObject;
+import io.floci.az.core.access.AccessPolicy;
 import io.floci.az.core.arm.ArmJson;
 import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -61,6 +63,16 @@ public class KeyVaultHandler implements AzureServiceHandler, Resettable {
     @Override
     public boolean enabled(String serviceType) {
         return config.services().keyVault().enabled();
+    }
+
+    @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.BEARER;
+    }
+
+    @Override
+    public Set<String> tokenAudiences(String serviceType) {
+        return Set.of("https://vault.azure.net", "https://managedhsm.azure.net");
     }
 
 

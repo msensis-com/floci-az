@@ -9,6 +9,7 @@ import jakarta.inject.Inject;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Reads a SAS from the query and checks its time window. An account SAS to a storage service is also checked against
@@ -18,6 +19,10 @@ import java.util.Optional;
  */
 @ApplicationScoped
 public class SasTokenVerifier implements AuthVerifier {
+
+    private static final Set<String> QUEUE_AND_TABLE = Set.of("queue", "table");
+    static final String SERVICE_SAS_UNVERIFIED = "A service SAS for the queue or table service is not accepted in "
+        + "access mode, which cannot check its signature yet; use an account SAS, a shared key or a Bearer token.";
 
     private final StorageAccountKeys keys;
     private final EmulatorConfig config;
@@ -33,6 +38,12 @@ public class SasTokenVerifier implements AuthVerifier {
         return StorageSasToken.from(request.queryParams())
             .map(sas -> {
                 boolean valid = sas.isValidAt(Instant.now());
+                if (config.access().enabled() && !sas.isAccountSas()
+                        && QUEUE_AND_TABLE.contains(request.serviceType())) {
+                    // Their service SAS signatures are not checked yet, so access mode cannot honour one.
+                    return new AuthContext(request.accountName(), AuthType.SAS, false, Optional.of(sas),
+                        Optional.empty(), Optional.of(SERVICE_SAS_UNVERIFIED));
+                }
                 if (!sas.isAccountSas() || !SharedKeyAuthVerifier.STORAGE_SERVICES.contains(request.serviceType())
                         || request.accountName() == null) {
                     return new AuthContext(request.accountName(), AuthType.SAS, valid, Optional.of(sas));

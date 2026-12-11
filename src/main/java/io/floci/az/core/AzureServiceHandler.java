@@ -3,6 +3,8 @@ package io.floci.az.core;
 import io.floci.az.core.access.AccessPolicy;
 import jakarta.ws.rs.core.Response;
 
+import java.util.Set;
+
 public interface AzureServiceHandler {
     String getServiceType();                     // "blob", "queue", "table"
     Response handle(AzureRequest request);
@@ -49,5 +51,14 @@ public interface AzureServiceHandler {
      */
     default AccessPolicy accessPolicy(String serviceType) {
         return AccessPolicy.UNHARDENED;
+    }
+
+    /**
+     * The audiences a Bearer token to this handler's data plane may be issued for, as Azure's own service checks them
+     * ({@code https://storage.azure.com}, {@code https://vault.azure.net}). Empty accepts any token the emulator
+     * issued. Read in access mode only.
+     */
+    default Set<String> tokenAudiences(String serviceType) {
+        return Set.of();
     }
 }

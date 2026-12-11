@@ -11,6 +11,7 @@ import io.floci.az.core.StoredObject;
 import io.floci.az.core.SyntheticHttpHeaders;
 import io.floci.az.core.XmlBuilder;
 import io.floci.az.core.XmlUtils;
+import io.floci.az.core.access.AccessPolicy;
 import io.floci.az.core.auth.AuthenticationFailed;
 import io.floci.az.core.auth.StorageSasAuthorization;
 import io.floci.az.core.auth.StorageSasToken;
@@ -158,6 +159,16 @@ public class BlobServiceHandler implements AzureServiceHandler, Resettable {
     @Override
     public boolean enabled(String serviceType) {
         return config.services().blob().enabled();
+    }
+
+    @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.VERIFIED;
+    }
+
+    @Override
+    public Set<String> tokenAudiences(String serviceType) {
+        return Set.of("https://storage.azure.com");
     }
 
 

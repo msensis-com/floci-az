@@ -11,9 +11,11 @@ import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The checks access mode ({@code floci-az.access.enabled}) puts in front of every request, before any handler runs.
@@ -122,9 +124,10 @@ public class AccessGate {
      * @param armGated      whether the request runs the ARM request gate, which checks its token itself
      * @param serviceType   the service being called, for the refusal's message
      * @param authorization the request's {@code Authorization} header, or null
+     * @param audiences     the audiences a Bearer token may be issued for; empty accepts any
      */
     public Optional<Response> checkServiceRequest(AccessPolicy policy, boolean armGated, String serviceType,
-                                                  String authorization) {
+                                                  String authorization, Set<String> audiences) {
         if (!enabled || armGated) {
             return Optional.empty();
         }
@@ -132,17 +135,28 @@ public class AccessGate {
             case PUBLIC -> Optional.empty();
             case UNHARDENED -> Optional.of(error(Response.Status.SERVICE_UNAVAILABLE, "ServiceDisabled",
                 "The " + serviceType + " data plane is not served in access mode: it does not verify its callers yet."));
-            case VERIFIED -> bearerRejection(authorization);
+            case VERIFIED -> isBearer(authorization) ? bearerRejection(authorization, audiences) : Optional.empty();
+            case BEARER -> authorization == null || authorization.isBlank() ? Optional.empty()
+                : isBearer(authorization) ? bearerRejection(authorization, audiences)
+                : Optional.of(unauthenticated("The " + serviceType + " data plane accepts only Bearer tokens."));
         };
     }
 
-    /** A Bearer token must be one this emulator issued; any other credential is the handler's to verify. */
-    private Optional<Response> bearerRejection(String authorization) {
-        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return Optional.empty();
-        }
-        return validator.validate(authorization, audience -> true)
+    private static boolean isBearer(String authorization) {
+        return authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+    }
+
+    /** A Bearer token must be one this emulator issued, for one of the service's audiences. */
+    private Optional<Response> bearerRejection(String authorization, Set<String> audiences) {
+        Set<String> accepted = audiences.stream().map(AccessGate::withoutTrailingSlash).collect(Collectors.toSet());
+        return validator.validate(authorization,
+                audience -> accepted.isEmpty() || accepted.contains(withoutTrailingSlash(audience)))
             .map(rejection -> unauthenticated(rejection.message()));
+    }
+
+    private static String withoutTrailingSlash(String audience) {
+        String lower = audience.toLowerCase(Locale.ROOT);
+        return lower.endsWith("/") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
     private static List<String> groups(String authorization) {

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,7 +55,7 @@ class AccessGateTest {
     void withAccessModeOffNothingIsRefused() {
         AccessGate gate = gate(false);
         assertEquals(200, status(gate.checkEmulatorPath("_floci/state/reset", null)));
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "blob", null)));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "blob", null, Set.of())));
         assertEquals(200, status(gate.checkInternalOnly("8.8.8.8", headers(null))));
         verify(validator, never()).validate(anyString(), any());
     }
@@ -88,23 +89,35 @@ class AccessGateTest {
     @Test
     void anUnhardenedDataPlaneIsOffButItsArmRequestsStillPassToTheArmGate() {
         AccessGate gate = gate(true);
-        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", ADMIN_TOKEN)));
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, true, "cosmos", null)));
+        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", ADMIN_TOKEN, Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, true, "cosmos", null, Set.of())));
     }
 
     @Test
     void aVerifiedDataPlaneGetsOnlyTokensThisEmulatorIssuedAndChecksOtherCredentialsItself() {
         AccessGate gate = gate(true);
-        assertEquals(401, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", FORGED_TOKEN)));
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", USER_TOKEN)));
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", "SharedKey a:b")));
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", null)));
+        assertEquals(401, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", FORGED_TOKEN, Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", USER_TOKEN, Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", "SharedKey a:b", Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.VERIFIED, false, "blob", null, Set.of())));
+    }
+
+    @Test
+    void aBearerOnlyDataPlaneRefusesOtherSchemesButLeavesTheChallengeToItsHandler() {
+        AccessGate gate = gate(true);
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.BEARER, false, "keyvault", null, Set.of())));
+        assertEquals(401, status(gate.checkServiceRequest(AccessPolicy.BEARER, false, "keyvault", "Basic eDp5",
+            Set.of())));
+        assertEquals(401, status(gate.checkServiceRequest(AccessPolicy.BEARER, false, "keyvault", FORGED_TOKEN,
+            Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.BEARER, false, "keyvault", USER_TOKEN,
+            Set.of())));
     }
 
     @Test
     void aPublicEndpointIsServedWhateverItCarries() {
         AccessGate gate = gate(true);
-        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.PUBLIC, false, "web", FORGED_TOKEN)));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.PUBLIC, false, "web", FORGED_TOKEN, Set.of())));
     }
 
     @Test

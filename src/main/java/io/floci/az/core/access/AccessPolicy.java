@@ -12,6 +12,11 @@ public enum AccessPolicy {
      * Bearer token before the handler runs.
      */
     VERIFIED,
+    /**
+     * The handler takes only Bearer tokens, and answers a request with no {@code Authorization} header itself (Key
+     * Vault's challenge). The gate refuses any other scheme and checks the token.
+     */
+    BEARER,
     /** Open to anyone, as the same endpoint is in Azure: a web app's own site. The gate asks for nothing. */
     PUBLIC
 }

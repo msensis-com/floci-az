@@ -1,0 +1,217 @@
+name: Release Please
+
+# Releases floci-ui the way the Testcontainers modules do (decision 0023 in floci-loft).
+#
+# On every push to main, release-please keeps one release PR open with the next version in
+# package.json and packages/frontend/package.json and the CHANGELOG.md entry. Merging that PR
+# tags the release (plain X.Y.Z, no "v", matching the image tags) and creates the GitHub
+# Release. The jobs below then build and push the multi-arch images (floci/floci-ui and
+# floci/floci-mcp), publish the npm package @floci/mcp, credit the release's contributors in
+# its notes (.github/scripts/release-contributors.sh), and scan the tag.
+#
+# @floci/mcp is published with npm trusted publishing (OIDC, no token): its trusted publisher on
+# npmjs.com names this repository, this workflow file and the `npm` environment.
+#
+# GH_TOKEN must be a fine-grained PAT with contents and pull-requests write on this repo. The
+# default GITHUB_TOKEN cannot be used: PRs it opens do not run CI (GitHub's recursion guard).
+#
+# Required secrets: GH_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Existing release tag to (re)publish and security-scan (e.g. 0.8.0), bypassing the
+          release-please gate. Use this to recover a release whose tag/GitHub Release was created
+          out-of-band (so release-please never reported release_created=true) or to re-run a failed
+          publish/security-scan job. Leave empty to run release-please normally: it may update the
+          release PR, or tag and publish a release PR that has been merged.
+        required: false
+      credit_only:
+        description: >-
+          With a tag: only (re)write the release's Contributors section. Nothing is built,
+          published or scanned, so the tag's images and npm package stay as they are.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Step 1: Maintain the release PR (version bump in both package.json files + changelog) and,
+  # once it is merged, tag the release and create the GitHub Release.
+  release-please:
+    # A tag recovery skips this job, so a release-please failure (e.g. an expired GH_TOKEN) cannot
+    # block re-publishing an existing tag.
+    if: inputs.tag == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release-created: ${{ steps.release.outputs.release_created }}
+      tag-name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          token: ${{ secrets.GH_TOKEN }}
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Step 2: Build the release tag and push floci/floci-ui:X.Y.Z and :latest to Docker Hub
+  publish:
+    needs: release-please
+    if: >-
+      !cancelled() && ((inputs.tag != '' && !inputs.credit_only) ||
+      (needs.release-please.result == 'success' && needs.release-please.outputs.release-created == 'true'))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ inputs.tag || needs.release-please.outputs.tag-name }}
+    secrets: inherit
+
+  # Step 2b: Publish the npm package @floci/mcp (OIDC trusted publishing with provenance, no token)
+  publish-mcp-npm:
+    needs: release-please
+    if: >-
+      !cancelled() && ((inputs.tag != '' && !inputs.credit_only) ||
+      (needs.release-please.result == 'success' && needs.release-please.outputs.release-created == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@floci/mcp
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag-name }}
+
+      # A tag cut before floci-mcp shipped has no npm template: nothing to publish.
+      - name: Check whether this tag ships floci-mcp
+        id: mcp
+        run: |
+          if [ -f packages/api/npm/package.json ]; then
+            echo "ships=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ships=false" >> "$GITHUB_OUTPUT"
+            echo "This tag predates floci-mcp; nothing to publish to npm" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-node@v7.1.0
+        if: steps.mcp.outputs.ships == 'true'
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.mcp.outputs.ships == 'true'
+        with:
+          bun-version: '1.4.5'
+
+      - name: Build the package
+        if: steps.mcp.outputs.ships == 'true'
+        working-directory: packages/api
+        env:
+          VERSION: ${{ inputs.tag || needs.release-please.outputs.tag-name }}
+        run: |
+          bun install --frozen-lockfile
+          bun run scripts/build-mcp-npm.ts "$VERSION"
+          bun run scripts/mcp-smoke.ts node npm/floci-mcp.js
+          test "$(node npm/floci-mcp.js --version)" = "$VERSION"
+
+      # A re-publish run (the `tag` input) reaches this job too, and npm refuses a version it
+      # already has, so an existing version is left alone rather than failing the run.
+      - name: Check whether this version is on npm
+        if: steps.mcp.outputs.ships == 'true'
+        id: published
+        env:
+          VERSION: ${{ inputs.tag || needs.release-please.outputs.tag-name }}
+        run: |
+          if npm view "@floci/mcp@$VERSION" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "@floci/mcp@$VERSION is already on npm; not publishing it again" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Trusted publishing (OIDC login) needs npm >= 11.5.1.
+      - name: Upgrade npm for trusted publishing
+        if: steps.mcp.outputs.ships == 'true' && steps.published.outputs.exists != 'true'
+        run: npm install -g npm@11 && npm --version
+
+      - name: Publish to npm
+        if: steps.mcp.outputs.ships == 'true' && steps.published.outputs.exists != 'true'
+        working-directory: packages/api/npm
+        run: npm publish --provenance --access public
+
+  # Step 3: Credit everyone who contributed, at the end of the GitHub Release notes
+  credit-contributors:
+    needs: release-please
+    if: >-
+      !cancelled() && (inputs.tag != '' ||
+      (needs.release-please.result == 'success' && needs.release-please.outputs.release-created == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      # The workflow's own revision, so a tag recovery of a release older than the script still
+      # has it; the full history carries every tag the script reads the range from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Append the contributors to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag-name }}
+        run: .github/scripts/release-contributors.sh "$TAG"
+
+  # Step 4: Run security scanners against the release tag
+  security-scan:
+    needs: release-please
+    if: >-
+      !cancelled() && ((inputs.tag != '' && !inputs.credit_only) ||
+      (needs.release-please.result == 'success' && needs.release-please.outputs.release-created == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag-name }}
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy

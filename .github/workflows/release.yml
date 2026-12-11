@@ -1,16 +1,17 @@
 name: Release
 
 # Triggered when a version tag (e.g. 1.2.3) is pushed.
-# Builds native (amd64 + arm64) Docker images and pushes them to Docker Hub.
+# Builds native (amd64 + arm64) Docker images and pushes them to the GitHub Container Registry (ghcr.io).
 #
 # Published tags:
-#   Native:  floci/floci-az:1.2.3          floci/floci-az:latest
-#   Compat:  floci/floci-az:1.2.3-compat   floci/floci-az:latest-compat
+#   Native:  ghcr.io/msensis-com/floci-az:1.2.3          ghcr.io/msensis-com/floci-az:latest
+#   Compat:  ghcr.io/msensis-com/floci-az:1.2.3-compat   ghcr.io/msensis-com/floci-az:latest-compat
 #
 # Every pushed image carries a provenance attestation (mode=max) and an SBOM, and is signed
 # keylessly with cosign by the sign-images job.
 #
-# Required secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+# No secrets needed: the push jobs log in to ghcr.io with the workflow's GITHUB_TOKEN
+# (permissions: packages: write).
 
 on:
   push:
@@ -19,6 +20,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # ghcr.io requires a lowercase repository path.
+  IMAGE: ghcr.io/${{ github.repository }}
 
 # Per-tag concurrency. Back-to-back tag pushes (e.g. 1.5.3 and 1.6.0 landing
 # minutes apart) resolve to different ${{ github.ref }} values, so they run
@@ -94,6 +99,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    permissions:
+      contents: read
+      packages: write
+
     # Consumed by sign-images. Each is the digest of the pushed manifest index, which is what
     # cosign signs; the tags are mutable, the digests are not.
     outputs:
@@ -135,8 +144,9 @@ jobs:
 
       - uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push native multi-arch image
         id: native
@@ -151,13 +161,14 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            floci/floci-az:${{ steps.version.outputs.version }}
-            floci/floci-az:latest
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:latest
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.created.outputs.created }}
             version=${{ steps.version.outputs.version }}
             build-date=${{ steps.created.outputs.created }}
@@ -178,14 +189,15 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            floci/floci-az:${{ steps.version.outputs.version }}-compat
-            floci/floci-az:latest-compat
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-compat
+            ${{ env.IMAGE }}:latest-compat
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
-            BASE_IMAGE=floci/floci-az@${{ steps.native.outputs.digest }}
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.native.outputs.digest }}
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.created.outputs.created }}
             version=${{ steps.version.outputs.version }}
             build-date=${{ steps.created.outputs.created }}
@@ -198,8 +210,8 @@ jobs:
   # leave one tag updated and the other unpublished. Signing only reads digests that are
   # already in the registry, so this job can be rerun on its own.
   # Verify a pulled image with:
-  #   cosign verify floci/floci-az@<digest> \
-  #     --certificate-identity-regexp '^https://github.com/floci-io/floci-az/.github/workflows/release.yml@' \
+  #   cosign verify ghcr.io/msensis-com/floci-az@<digest> \
+  #     --certificate-identity-regexp '^https://github.com/msensis-com/floci-az/.github/workflows/release.yml@' \
   #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
   sign-images:
     name: Sign published images
@@ -209,6 +221,7 @@ jobs:
 
     permissions:
       contents: read
+      packages: write
       id-token: write
 
     steps:
@@ -223,8 +236,9 @@ jobs:
       # cosign writes each signature back to the registry beside the image it signs.
       - uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign images and their provenance and SBOM attestations
         # --recursive signs the pushed index and every manifest it references, which includes
@@ -235,5 +249,5 @@ jobs:
             ${{ needs.push-native.outputs.compat-digest }}
         run: |
           for digest in $DIGESTS; do
-            cosign sign --yes --recursive "floci/floci-az@${digest}"
+            cosign sign --yes --recursive "${IMAGE}@${digest}"
           done

@@ -7,13 +7,14 @@ name: Nightly
 # Can also be triggered manually.
 #
 # Published tags:
-#   Native:  floci/floci-az:nightly          floci/floci-az:nightly-mmddyyyy
-#   Compat:  floci/floci-az:nightly-compat   floci/floci-az:nightly-mmddyyyy-compat
+#   Native:  ghcr.io/msensis-com/floci-az:nightly          ghcr.io/msensis-com/floci-az:nightly-mmddyyyy
+#   Compat:  ghcr.io/msensis-com/floci-az:nightly-compat   ghcr.io/msensis-com/floci-az:nightly-mmddyyyy-compat
 #
 # Every pushed image carries a provenance attestation (mode=max) and an SBOM, and is signed
 # keylessly with cosign by the sign-images job.
 #
-# Required secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+# No secrets needed: the push jobs log in to ghcr.io with the workflow's GITHUB_TOKEN
+# (permissions: packages: write).
 
 on:
   schedule:
@@ -24,6 +25,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # ghcr.io requires a lowercase repository path.
+  IMAGE: ghcr.io/${{ github.repository }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,10 +38,6 @@ jobs:
   prepare:
     name: Prepare nightly version
     runs-on: ubuntu-latest
-    # A fork inherits the schedule but not the Docker Hub secrets, so the scheduled run
-    # would fail there every night. Every other job needs this one, so they skip with it;
-    # a manual dispatch in a fork still runs.
-    if: github.event_name != 'schedule' || !github.event.repository.fork
     outputs:
       version: ${{ steps.date.outputs.version }}
 
@@ -148,6 +149,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    permissions:
+      contents: read
+      packages: write
+
     # Consumed by sign-images. Each is the digest of the pushed manifest index, which is what
     # cosign signs; the tags are mutable, the digests are not.
     outputs:
@@ -187,8 +192,9 @@ jobs:
 
       - uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push native nightly image
         id: native
@@ -203,13 +209,14 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            floci/floci-az:nightly
-            floci/floci-az:nightly-${{ needs.prepare.outputs.version }}
+            ${{ env.IMAGE }}:nightly
+            ${{ env.IMAGE }}:nightly-${{ needs.prepare.outputs.version }}
           build-args: |
             VERSION=nightly-${{ needs.prepare.outputs.version }}
           labels: |
             org.opencontainers.image.version=nightly-${{ needs.prepare.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.created.outputs.created }}
             version=nightly-${{ needs.prepare.outputs.version }}
             build-date=${{ steps.created.outputs.created }}
@@ -230,14 +237,15 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            floci/floci-az:nightly-compat
-            floci/floci-az:nightly-${{ needs.prepare.outputs.version }}-compat
+            ${{ env.IMAGE }}:nightly-compat
+            ${{ env.IMAGE }}:nightly-${{ needs.prepare.outputs.version }}-compat
           build-args: |
             VERSION=nightly-${{ needs.prepare.outputs.version }}
-            BASE_IMAGE=floci/floci-az@${{ steps.native.outputs.digest }}
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.native.outputs.digest }}
           labels: |
             org.opencontainers.image.version=nightly-${{ needs.prepare.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.created=${{ steps.created.outputs.created }}
             version=nightly-${{ needs.prepare.outputs.version }}
             build-date=${{ steps.created.outputs.created }}
@@ -250,8 +258,8 @@ jobs:
   # leave one tag updated and the other unpublished. Signing only reads digests that are
   # already in the registry, so this job can be rerun on its own.
   # Verify a pulled image with:
-  #   cosign verify floci/floci-az@<digest> \
-  #     --certificate-identity-regexp '^https://github.com/floci-io/floci-az/.github/workflows/nightly.yml@' \
+  #   cosign verify ghcr.io/msensis-com/floci-az@<digest> \
+  #     --certificate-identity-regexp '^https://github.com/msensis-com/floci-az/.github/workflows/nightly.yml@' \
   #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
   sign-images:
     name: Sign published images
@@ -261,6 +269,7 @@ jobs:
 
     permissions:
       contents: read
+      packages: write
       id-token: write
 
     steps:
@@ -275,8 +284,9 @@ jobs:
       # cosign writes each signature back to the registry beside the image it signs.
       - uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign images and their provenance and SBOM attestations
         # --recursive signs the pushed index and every manifest it references, which includes
@@ -287,5 +297,5 @@ jobs:
             ${{ needs.push-native.outputs.compat-digest }}
         run: |
           for digest in $DIGESTS; do
-            cosign sign --yes --recursive "floci/floci-az@${digest}"
+            cosign sign --yes --recursive "${IMAGE}@${digest}"
           done

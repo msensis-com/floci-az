@@ -10,6 +10,7 @@ import io.floci.az.core.ServiceRoutes;
 import io.floci.az.core.StoredObject;
 import io.floci.az.core.access.AccessPolicy;
 import io.floci.az.core.arm.ArmJson;
+import io.floci.az.services.authorization.DataPlaneAuthorizer;
 import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -43,12 +44,14 @@ public class KeyVaultHandler implements AzureServiceHandler, Resettable {
     private static final long PURGE_RETENTION_SECONDS = 7L * 24 * 3600;
 
     private final StorageBackend<String, StoredObject> store;
+    private final DataPlaneAuthorizer dataPlane;
     private final EmulatorConfig config;
     private final KeyVaultKeys keys;
     private final KeyVaultCertificates certificates;
 
     @Inject
-    public KeyVaultHandler(StorageFactory factory, EmulatorConfig config) {
+    public KeyVaultHandler(StorageFactory factory, EmulatorConfig config, DataPlaneAuthorizer dataPlane) {
+        this.dataPlane = dataPlane;
         this.store = factory.create("keyvault");
         this.config = config;
         this.keys = new KeyVaultKeys(store);
@@ -129,6 +132,10 @@ public class KeyVaultHandler implements AzureServiceHandler, Resettable {
                             "Bearer authorization=\"https://login.microsoftonline.com/common\", "
                             + "resource=\"" + challengeResource + "\"")
                     .build();
+        }
+        Optional<String> refusal = dataPlane.keyVaultRefusal(req, account, hsm, routePath);
+        if (refusal.isPresent()) {
+            return kvError(403, "Forbidden", refusal.get());
         }
 
         // Root probe — azurerm provider polls this to confirm the vault is reachable.

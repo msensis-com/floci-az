@@ -604,6 +604,11 @@ public class KeyVaultArmService implements ArmProviderService, StoreIndexSource,
      * so data-plane responses carry its {@code vault.azure.net} URI and azurerm's vault cache lookup succeeds;
      * {@code kv-default} when there are none or several.
      */
+    /** The {@code properties} of the vault {@code owner} names, when it exists: its permission model and policies. */
+    public Optional<Map<String, Object>> vaultProperties(ArmResourceId owner) {
+        return vaults.get(owner).map(stored -> ArmJson.cast(stored.value().get("properties")));
+    }
+
     public String defaultDataPlaneAccount() {
         List<Stored<Map<String, Object>>> all = vaults.all();
         if (all.size() == 1 && all.getFirst().value().get("name") instanceof String name) {

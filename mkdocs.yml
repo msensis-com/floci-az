@@ -67,6 +67,7 @@ nav:
     - Ports Reference: configuration/ports.md
     - Emulator Endpoints: configuration/endpoints.md
     - Storage Modes: configuration/storage.md
+    - Access Mode (Entra ID): configuration/access-mode.md
     - Advanced:
       - application.yml Reference: configuration/advanced/application-yml.md
   - Web Console:

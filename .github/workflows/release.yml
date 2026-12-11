@@ -1,11 +1,12 @@
 name: Release
 
-# Triggered when a version tag (e.g. 1.2.3) is pushed.
+# Triggered when one of this fork's version tags (e.g. 1.2.3-msensis) is pushed. Upstream's
+# plain tags (1.2.3) do not match, so mirroring them from floci-io publishes nothing.
 # Builds native (amd64 + arm64) Docker images and pushes them to the GitHub Container Registry (ghcr.io).
 #
 # Published tags:
-#   Native:  ghcr.io/msensis-com/floci-az:1.2.3          ghcr.io/msensis-com/floci-az:latest
-#   Compat:  ghcr.io/msensis-com/floci-az:1.2.3-compat   ghcr.io/msensis-com/floci-az:latest-compat
+#   Native:  ghcr.io/msensis-com/floci-az:1.2.3-msensis          ghcr.io/msensis-com/floci-az:latest
+#   Compat:  ghcr.io/msensis-com/floci-az:1.2.3-msensis-compat   ghcr.io/msensis-com/floci-az:latest-compat
 #
 # Every pushed image carries a provenance attestation (mode=max) and an SBOM, and is signed
 # keylessly with cosign by the sign-images job.
@@ -16,7 +17,7 @@ name: Release
 on:
   push:
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-msensis'
 
 permissions:
   contents: read
@@ -25,7 +26,7 @@ env:
   # ghcr.io requires a lowercase repository path.
   IMAGE: ghcr.io/${{ github.repository }}
 
-# Per-tag concurrency. Back-to-back tag pushes (e.g. 1.5.3 and 1.6.0 landing
+# Per-tag concurrency. Back-to-back tag pushes (e.g. 1.5.3-msensis and 1.6.0-msensis landing
 # minutes apart) resolve to different ${{ github.ref }} values, so they run
 # in parallel rather than cancelling each other. Re-runs of the same tag
 # supersede in-flight builds of that tag.

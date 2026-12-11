@@ -16,6 +16,7 @@ import type { CloudProvider } from "./cloud-spi/types";
 import { resolveScopedCloud } from "./service/defaultCloud";
 import { handleMcpRequest, MCP_PATH, MCP_REQUEST_TIMEOUT_SECONDS, mcpEnabledFromEnv, mcpOriginAllowed } from "./mcp/http";
 import type { McpServerOptions } from "./mcp/server";
+import { activeSignIn, type SignIn } from "./auth/signin";
 
 /** The part of Bun's `Server` a route may use to extend its own request's idle timeout. */
 export interface RequestTimeoutServer {
@@ -31,6 +32,7 @@ export function createApiApp(
   scope: CloudProvider | null = resolveScopedCloud(),
   healthRoutes: Hono = createHealthRoutes(undefined, scope),
   mcpOptions: McpServerOptions = {},
+  signIn: SignIn | null = activeSignIn(),
 ) {
   const app = new Hono<{ Bindings: ApiBindings }>();
 
@@ -85,6 +87,13 @@ export function createApiApp(
     }),
   );
   app.use("*", logger());
+
+  // A console that signs people in (FLOCI_CONSOLE_SIGNIN) serves its sign-in routes, and runs
+  // every API call as the person signed in, before anything else sees the call.
+  if (signIn) {
+    app.route("/auth", signIn.routes());
+    app.use("/api/*", signIn.middleware());
+  }
 
   // Mounted before every route it observes: one recorder covers the generic
   // SPI routes and the legacy AWS-only routes alike. GET /api/activity below

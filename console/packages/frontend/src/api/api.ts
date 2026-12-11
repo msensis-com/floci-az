@@ -260,7 +260,7 @@ export const apiEndpointKeys = {
   },
 } as const;
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api";
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? `${import.meta.env.BASE_URL}api`;
 
 export const endpointRegistry: EndpointRegistry = new Map([
   // Cloud Proxy
@@ -1223,7 +1223,29 @@ export function createApiClient(
   //    return res;
   //  });
 
+  // A console that signs people in answers an API call without a session with
+  // 401 signin_required and the address to sign in at: go there.
+  client.addResponseInterceptor(async (res) => {
+    if (res.status === 401) {
+      const login = await signInAddress(res);
+      if (login) window.location.assign(login);
+    }
+    return res;
+  });
+
   return client;
+}
+
+/** The sign-in address a 401 names, when it is the console's own sign-in prompt. */
+export async function signInAddress(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.clone().json()) as { error?: unknown; login?: unknown };
+    return body.error === "signin_required" && typeof body.login === "string" && body.login.startsWith("/")
+      ? body.login
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export const apiClient = createApiClient();

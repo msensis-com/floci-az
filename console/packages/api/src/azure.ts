@@ -1,6 +1,8 @@
 import {RuntimeUnavailableError, httpStatusToCloudError} from './cloud-spi/errors'
 import {cloudEndpoint} from './service/endpoints'
 import {manifestDefault} from './service/emulatorManifest'
+import {activeSignIn} from './auth/signin'
+import {audienceForPath} from './auth/session'
 
 export interface AzureRuntimeFetchOptions {
     emptyOnNotFound?: boolean
@@ -27,6 +29,10 @@ export class AzureRestRuntimeClient implements AzureRuntimeClient {
     }
 
     async fetch(path: string, init: RequestInit, options: AzureRuntimeFetchOptions = {}): Promise<Response | null> {
+        // A console that signs people in calls Floci-AZ as the person, with their token for the
+        // service the path reaches; it replaces any placeholder token an adapter sends.
+        const audience = audienceForPath(path)
+        const personToken = audience ? await activeSignIn()?.accessToken(audience) : null
         let res: Response
         try {
             res = await globalThis.fetch(`${this.endpoint}${path}`, {
@@ -34,6 +40,7 @@ export class AzureRestRuntimeClient implements AzureRuntimeClient {
                 headers: {
                     ...(options.includeStorageApiVersion === false ? {} : {'x-ms-version': '2021-12-02'}),
                     ...(init.headers ?? {}),
+                    ...(personToken ? {authorization: `Bearer ${personToken}`} : {}),
                 },
             })
         } catch (error) {

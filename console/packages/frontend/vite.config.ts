@@ -4,7 +4,12 @@ import path from "node:path";
 
 const usePolling = process.env.VITE_USE_POLLING === "true";
 
+// The path the console is served under, such as `/console` behind a reverse proxy that
+// shares one host with the emulator. Assets, routes and the API all hang off it.
+const basePath = normalizeBasePath(process.env.FLOCI_UI_BASE_PATH);
+
 export default defineConfig({
+  base: basePath,
   plugins: [react()],
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
@@ -30,7 +35,7 @@ export default defineConfig({
       usePolling,
     },
     proxy: {
-      "/api": {
+      [`${basePath}api`]: {
         target: process.env.API_TARGET ?? "http://localhost:4501",
         // The API tells a write of the console's own from a write of another
         // origin by the host the request was sent to, so the proxy has to
@@ -42,3 +47,9 @@ export default defineConfig({
     },
   },
 });
+
+/** `/console` or `console/` to `/console/`; empty or unset to `/`. */
+function normalizeBasePath(value: string | undefined): string {
+  const trimmed = (value ?? "").trim().replace(/^\/+|\/+$/g, "");
+  return trimmed ? `/${trimmed}/` : "/";
+}

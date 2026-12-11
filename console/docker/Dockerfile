@@ -4,6 +4,10 @@ WORKDIR /app
 COPY packages/frontend/package.json ./
 RUN npm install
 COPY packages/frontend/ .
+# The path the console is served under, such as /console behind a shared-host proxy; the
+# server takes the same value at run time as BASE_PATH.
+ARG FLOCI_UI_BASE_PATH=
+ENV FLOCI_UI_BASE_PATH=${FLOCI_UI_BASE_PATH}
 RUN npm run build
 
 # Stage 2 — compile API to a self-contained binary

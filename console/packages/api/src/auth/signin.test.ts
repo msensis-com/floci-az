@@ -95,11 +95,22 @@ describe('console sign-in through Floci-AZ', () => {
         expect(res.headers.get('set-cookie')).toBeNull()
     })
 
-    test('logout ends the session', async () => {
+    test('logout ends the session and lands on a page that does not sign in again by itself', async () => {
         const signIn = new SignIn(CONFIG, tokenEndpoint([]))
         const cookie = await signedIn(signIn)
-        await app(signIn).request('/auth/logout', {headers: {cookie}})
+        const logout = await app(signIn).request('/auth/logout', {headers: {cookie}})
+        expect(logout.headers.get('location')).toBe('/console/auth/signed-out')
+        expect(logout.headers.get('set-cookie')).toContain(`${SESSION_COOKIE}=;`)
         expect((await app(signIn).request('/api/whoami', {headers: {cookie}})).status).toBe(401)
+        const page = await app(signIn).request('/auth/signed-out')
+        expect(await page.text()).toContain('href="/console/auth/login"')
+    })
+
+    test('me names the person signed in', async () => {
+        const signIn = new SignIn(CONFIG, tokenEndpoint([]))
+        const cookie = await signedIn(signIn)
+        expect(await (await app(signIn).request('/auth/me', {headers: {cookie}})).json())
+            .toEqual({name: 'kim@example.com', objectId: 'oid-1'})
     })
 
     test('is off unless FLOCI_CONSOLE_SIGNIN=floci-az, and then needs its settings', () => {

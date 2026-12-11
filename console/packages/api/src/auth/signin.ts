@@ -131,8 +131,14 @@ export class SignIn {
             const id = getCookie(c, SESSION_COOKIE)
             if (id) this.sessions.delete(id)
             deleteCookie(c, SESSION_COOKIE, {path: this.config.basePath || '/'})
-            return c.redirect(`${this.config.basePath}/`)
+            // Not the console itself, whose first call would start a new sign-in at once.
+            return c.redirect(`${this.config.basePath}/auth/signed-out`)
         })
+        auth.get('/signed-out', (c) => c.html(
+            '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Signed out</title></head><body>'
+            + '<p>You have signed out of the console.</p>'
+            + `<p><a href="${this.config.basePath}/auth/login">Sign in again</a>, as the same account or another.</p>`
+            + '</body></html>'))
         auth.get('/me', (c) => {
             const session = this.session(getCookie(c, SESSION_COOKIE))
             return session ? c.json({name: session.name, objectId: session.objectId}) : c.json({signedIn: false}, 401)

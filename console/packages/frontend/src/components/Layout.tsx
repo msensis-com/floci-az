@@ -13,6 +13,7 @@ import {useQuery} from '@tanstack/react-query'
 import {getCloudStatus} from '@/api/cloudProxyClient'
 import {useCloudServicesQuery} from '@/api/queries/cloudQueries'
 import {ThemeToggle} from '@/components/ThemeToggle'
+import {SignedInUser} from '@/components/SignedInUser'
 import {serviceIcon} from '@/components/serviceIcons'
 import type {CloudProvider, CloudServiceDescriptor, RuntimeReachability} from '@/types/cloud'
 
@@ -224,6 +225,7 @@ export function Layout() {
                 <header className="topbar">
                     <TopbarSearch/>
                     <ThemeToggle/>
+                    <SignedInUser/>
                     <div id="topbar-status" className="topbar-status"/>
                     <div
                         className={`connection ${isConnected ? 'connected' : 'disconnected'}`}

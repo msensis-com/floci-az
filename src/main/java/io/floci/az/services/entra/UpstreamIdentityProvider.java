@@ -30,6 +30,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -97,8 +98,20 @@ public class UpstreamIdentityProvider {
         this.clock = clock;
     }
 
-    /** The real tenant's authorize URL for one sign-in; {@code state} names the pending sign-in. */
-    public String authorizeUrl(String state, String nonce, String codeChallenge, String loginHint) {
+    /** The prompts a client may ask the real tenant for; any other is replaced by {@link #DEFAULT_PROMPT}. */
+    private static final Set<String> FORWARDED_PROMPTS = Set.of("select_account", "login", "consent");
+    /**
+     * Microsoft's account picker. Without a prompt Microsoft silently reuses an account the browser is already signed
+     * in to, so someone holding a second account ends up signed in as the wrong one with no chance to choose.
+     */
+    static final String DEFAULT_PROMPT = "select_account";
+
+    /**
+     * The real tenant's authorize URL for one sign-in; {@code state} names the pending sign-in. {@code prompt} is the
+     * client's own: {@code login} and {@code consent} are passed on, anything else (none included, since the person has
+     * to reach the tenant to be signed in here) becomes Microsoft's account picker.
+     */
+    public String authorizeUrl(String state, String nonce, String codeChallenge, String loginHint, String prompt) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("client_id", clientId);
         params.put("response_type", "code");
@@ -109,6 +122,7 @@ public class UpstreamIdentityProvider {
         params.put("nonce", nonce);
         params.put("code_challenge", codeChallenge);
         params.put("code_challenge_method", "S256");
+        params.put("prompt", prompt != null && FORWARDED_PROMPTS.contains(prompt) ? prompt : DEFAULT_PROMPT);
         if (loginHint != null && !loginHint.isBlank()) {
             params.put("login_hint", loginHint);
         }

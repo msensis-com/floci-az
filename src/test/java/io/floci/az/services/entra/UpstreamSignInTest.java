@@ -43,6 +43,18 @@ class UpstreamSignInTest {
         assertEquals(FakeEntraTenant.CLIENT_ID, query.get("client_id"));
         assertEquals("S256", query.get("code_challenge_method"));
         assertTrue(query.get("redirect_uri").endsWith("/_floci/auth/callback"));
+        assertEquals("select_account", query.get("prompt"));
+    }
+
+    @Test
+    void microsoftShowsItsAccountPickerUnlessTheClientAsksForAnotherPrompt() {
+        for (String[] asked : new String[][] {{"login", "login"}, {"consent", "consent"}, {"none", "select_account"},
+                {"select_account", "select_account"}}) {
+            Response authorize = given().redirects().follow(false)
+                .queryParam("client_id", AccessSignIn.AZURE_CLI).queryParam("redirect_uri", AccessSignIn.REDIRECT_URI)
+                .queryParam("response_type", "code").queryParam("prompt", asked[0]).when().get(AUTHORIZE_PATH);
+            assertEquals(asked[1], AccessSignIn.query(authorize.header("Location")).get("prompt"), asked[0]);
+        }
     }
 
     @Test

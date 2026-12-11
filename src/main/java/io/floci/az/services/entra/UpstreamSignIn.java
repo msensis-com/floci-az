@@ -115,7 +115,7 @@ public class UpstreamSignIn {
             verifier, Instant.now().plus(PENDING_LIFETIME), null);
         store.putPendingSignIn(pending);
         String location = upstream.authorizeUrl(pending.key(), pending.upstreamNonce(), challenge(verifier),
-            params.get("login_hint"));
+            params.get("login_hint"), params.get("prompt"));
         return Response.status(Response.Status.FOUND).location(URI.create(location)).build();
     }
 
@@ -165,7 +165,7 @@ public class UpstreamSignIn {
             device.clientId(), null, null, device.scope(), null, null, null, null, randomToken(), verifier,
             Instant.now().plus(PENDING_LIFETIME), device.deviceCode());
         store.putPendingSignIn(pending);
-        String location = upstream.authorizeUrl(pending.key(), pending.upstreamNonce(), challenge(verifier), null);
+        String location = upstream.authorizeUrl(pending.key(), pending.upstreamNonce(), challenge(verifier), null, null);
         return Response.status(Response.Status.FOUND).location(URI.create(location)).build();
     }
 

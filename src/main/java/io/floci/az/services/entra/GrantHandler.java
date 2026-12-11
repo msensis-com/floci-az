@@ -20,5 +20,13 @@ public interface GrantHandler {
         return false;
     }
 
+    /**
+     * Whether this emulator serves the grant at all; an unavailable one is neither routed nor advertised. Read once,
+     * when the token endpoint starts.
+     */
+    default boolean available() {
+        return true;
+    }
+
     Response handle(TokenRequest request);
 }

@@ -129,6 +129,67 @@ class UpstreamSignInTest {
             .then().statusCode(400).body("error_description", containsString("AADSTS50011"));
     }
 
+    /** Starts a device code sign-in and signs the person in at the tenant, up to the confirmation page. */
+    private static Map<String, String> deviceSignedIn(String objectId) {
+        Response start = given().formParam("client_id", AccessSignIn.AZURE_CLI)
+            .formParam("scope", AccessSignIn.ARM_SCOPE + " openid offline_access")
+            .when().post("/" + AccessSignIn.TENANT + "/oauth2/v2.0/devicecode");
+        assertEquals(200, start.statusCode(), start.asString());
+        String userCode = start.path("user_code");
+        assertTrue(((String) start.path("verification_uri")).endsWith("/_floci/auth/device"));
+        Response enter = given().redirects().follow(false).contentType("application/x-www-form-urlencoded")
+            .formParam("user_code", userCode).when().post("/_floci/auth/device");
+        assertEquals(302, enter.statusCode(), enter.asString());
+        Map<String, String> upstream = AccessSignIn.query(enter.header("Location"));
+        String code = FakeEntraTenant.running().signIn(objectId, "dev@example.com", List.of(),
+            upstream.get("code_challenge"), upstream.get("nonce"));
+        Response callback = given().redirects().follow(false).queryParam("state", upstream.get("state"))
+            .queryParam("code", code).when().get("/_floci/auth/callback");
+        assertEquals(200, callback.statusCode(), callback.asString());
+        String page = callback.asString();
+        String token = page.replaceAll("(?s).*name=\"confirm_token\" value=\"([^\"]+)\".*", "$1");
+        return Map.of("device_code", start.path("device_code"), "user_code", userCode, "confirm_token", token);
+    }
+
+    private static Response poll(String deviceCode) {
+        return given().formParam("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+            .formParam("client_id", AccessSignIn.AZURE_CLI).formParam("device_code", deviceCode)
+            .when().post(TOKEN_PATH);
+    }
+
+    @Test
+    void aDeviceGetsItsTokensOnlyOnceThePersonSignedInAndConfirmed() {
+        Map<String, String> device = deviceSignedIn(OBJECT_ID);
+        poll(device.get("device_code")).then().statusCode(400).body("error", equalTo("authorization_pending"));
+        given().contentType("application/x-www-form-urlencoded").formParam("user_code", device.get("user_code"))
+            .formParam("confirm_token", device.get("confirm_token")).formParam("decision", "approve")
+            .when().post("/_floci/auth/device/confirm").then().statusCode(200);
+        Response tokens = poll(device.get("device_code"));
+        assertEquals(200, tokens.statusCode(), tokens.asString());
+        BearerClaims claims = BearerClaims.parse("Bearer " + tokens.path("access_token"));
+        assertEquals(OBJECT_ID, claims.oid());
+        assertEquals("https://management.core.windows.net/", claims.values().get("aud"));
+        poll(device.get("device_code")).then().statusCode(400).body("error", equalTo("invalid_grant"));
+    }
+
+    @Test
+    void aDeclinedDeviceSignInGivesTheDeviceNothing() {
+        Map<String, String> device = deviceSignedIn(OBJECT_ID);
+        given().contentType("application/x-www-form-urlencoded").formParam("user_code", device.get("user_code"))
+            .formParam("confirm_token", "a-guess").formParam("decision", "approve")
+            .when().post("/_floci/auth/device/confirm").then().statusCode(400);
+        given().contentType("application/x-www-form-urlencoded").formParam("user_code", device.get("user_code"))
+            .formParam("confirm_token", device.get("confirm_token")).formParam("decision", "decline")
+            .when().post("/_floci/auth/device/confirm").then().statusCode(200);
+        poll(device.get("device_code")).then().statusCode(400).body("error", equalTo("authorization_declined"));
+    }
+
+    @Test
+    void anUnknownUserCodeStartsNoSignIn() {
+        given().redirects().follow(false).contentType("application/x-www-form-urlencoded")
+            .formParam("user_code", "NOTACODE1").when().post("/_floci/auth/device").then().statusCode(400);
+    }
+
     @Test
     void thePasswordGrantIsRefused() {
         given().formParam("grant_type", "password").formParam("client_id", AccessSignIn.AZURE_CLI)

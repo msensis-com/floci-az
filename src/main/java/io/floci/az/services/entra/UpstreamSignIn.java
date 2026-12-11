@@ -2,6 +2,7 @@ package io.floci.az.services.entra;
 
 import io.floci.az.config.EmulatorConfig;
 import io.floci.az.services.entra.EntraModels.AuthorizationCode;
+import io.floci.az.services.entra.EntraModels.DeviceAuthorization;
 import io.floci.az.services.entra.EntraModels.PendingSignIn;
 import io.floci.az.services.entra.UpstreamIdentityProvider.UpstreamIdentity;
 import io.floci.az.services.entra.UpstreamIdentityProvider.UpstreamSignInException;
@@ -86,6 +87,11 @@ public class UpstreamSignIn {
         return publicClients.contains(clientId) && isLoopback(redirectUri);
     }
 
+    /** Whether the emulator's directory holds an app registration for {@code clientId}. */
+    public boolean clientRegistered(String directoryTenantId, String clientId) {
+        return directory.applicationByAppId(directoryTenantId, clientId).isPresent();
+    }
+
     /** Whether a public client may redeem codes and refresh tokens without a secret. */
     public boolean isPublicClient(String clientId) {
         return enabled && clientId != null && publicClients.contains(clientId);
@@ -98,7 +104,7 @@ public class UpstreamSignIn {
         PendingSignIn pending = new PendingSignIn(randomToken(), request.tenantId(), request.directoryTenantId(),
             clientId, redirectUri, responseMode, params.get("scope"), params.get("state"), params.get("nonce"),
             params.get("code_challenge"), params.getOrDefault("code_challenge_method", "plain"), randomToken(),
-            verifier, Instant.now().plus(PENDING_LIFETIME));
+            verifier, Instant.now().plus(PENDING_LIFETIME), null);
         store.putPendingSignIn(pending);
         String location = upstream.authorizeUrl(pending.key(), pending.upstreamNonce(), challenge(verifier),
             params.get("login_hint"));
@@ -131,6 +137,9 @@ public class UpstreamSignIn {
             return redirectError(pending, "access_denied", "The sign-in could not be verified.");
         }
         recordSignIn(pending.directoryTenantId(), identity);
+        if (pending.deviceCode() != null) {
+            return deviceSignedIn(pending.deviceCode(), identity);
+        }
         AuthorizationCode authorizationCode = new AuthorizationCode(randomToken(), pending.tenantId(),
             pending.clientId(), pending.redirectUri(), pending.codeChallenge(), pending.codeChallengeMethod(),
             pending.scope(), identity.objectId(), pending.nonce(), pending.state(), Instant.now().plus(CODE_LIFETIME));
@@ -139,6 +148,63 @@ public class UpstreamSignIn {
             identity.userPrincipalName(), identity.objectId(), pending.clientId());
         return Response.status(Response.Status.FOUND).location(URI.create(AuthorizeEndpoint.buildRedirect(
             pending.redirectUri(), pending.responseMode(), authorizationCode.code(), pending.state()))).build();
+    }
+
+    /** Sends the person to the organization's tenant to sign in for a device code sign-in. */
+    public Response startDevice(DeviceAuthorization device) {
+        String verifier = randomToken();
+        PendingSignIn pending = new PendingSignIn(randomToken(), device.tenantId(), device.directoryTenantId(),
+            device.clientId(), null, null, device.scope(), null, null, null, null, randomToken(), verifier,
+            Instant.now().plus(PENDING_LIFETIME), device.deviceCode());
+        store.putPendingSignIn(pending);
+        String location = upstream.authorizeUrl(pending.key(), pending.upstreamNonce(), challenge(verifier), null);
+        return Response.status(Response.Status.FOUND).location(URI.create(location)).build();
+    }
+
+    /**
+     * Records who signed in for a device code and asks them to confirm it: until they do, the device gets nothing.
+     * A link someone else sent, which signs the person in without them meaning to, stops at this question.
+     */
+    private Response deviceSignedIn(String deviceCode, UpstreamIdentity identity) {
+        Optional<DeviceAuthorization> device = store.deviceAuthorization(deviceCode);
+        if (device.isEmpty() || device.get().expiresAt().isBefore(Instant.now())) {
+            return page(Response.Status.BAD_REQUEST, "This code has expired. Start the sign-in again on your device.");
+        }
+        String confirmToken = randomToken();
+        store.putDeviceAuthorization(device.get().signedIn(identity.objectId(), confirmToken));
+        String who = identity.userPrincipalName() == null ? identity.objectId() : identity.userPrincipalName();
+        return confirmationPage(device.get(), who, confirmToken);
+    }
+
+    /** The person's answer to the confirmation: approve gives the device its tokens on its next poll. */
+    public Response confirmDevice(String userCode, String confirmToken, boolean approve) {
+        Optional<DeviceAuthorization> device = userCode == null ? Optional.empty()
+            : store.deviceAuthorizationByUserCode(userCode);
+        if (device.isEmpty() || device.get().confirmToken() == null || confirmToken == null
+                || !MessageDigest.isEqual(device.get().confirmToken().getBytes(StandardCharsets.UTF_8),
+                    confirmToken.getBytes(StandardCharsets.UTF_8))
+                || device.get().expiresAt().isBefore(Instant.now())) {
+            return page(Response.Status.BAD_REQUEST, "This sign-in has expired or was already answered.");
+        }
+        store.putDeviceAuthorization(device.get().decided(approve));
+        LOG.infov("Device code sign-in for client {0} {1}", device.get().clientId(), approve ? "approved" : "declined");
+        return page(Response.Status.OK, approve
+            ? "You have signed in. You can close this window and return to your device."
+            : "The sign-in was declined. You can close this window.");
+    }
+
+    private static Response confirmationPage(DeviceAuthorization device, String who, String confirmToken) {
+        String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>floci-az sign-in</title></head><body>"
+            + "<p>Are you trying to sign in to floci-az as <b>" + Html.escape(who) + "</b> on another device, with the "
+            + "application <code>" + Html.escape(device.clientId()) + "</code>?</p>"
+            + "<p>Only continue if you started this sign-in yourself.</p>"
+            + "<form method=\"post\" action=\"/_floci/auth/device/confirm\">"
+            + "<input type=\"hidden\" name=\"user_code\" value=\"" + Html.escape(device.userCode()) + "\">"
+            + "<input type=\"hidden\" name=\"confirm_token\" value=\"" + Html.escape(confirmToken) + "\">"
+            + "<button type=\"submit\" name=\"decision\" value=\"approve\">Continue</button> "
+            + "<button type=\"submit\" name=\"decision\" value=\"decline\">Cancel</button>"
+            + "</form></body></html>";
+        return Response.ok(html).type(MediaType.TEXT_HTML_TYPE.withCharset("UTF-8")).build();
     }
 
     /** Writes the person's user object and their membership of the real groups the tenant named. */
@@ -174,9 +240,9 @@ public class UpstreamSignIn {
         return Response.status(Response.Status.FOUND).location(URI.create(location.toString())).build();
     }
 
-    private static Response page(Response.Status status, String message) {
+    static Response page(Response.Status status, String message) {
         String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>floci-az sign-in</title></head>"
-            + "<body><p>" + message + "</p></body></html>";
+            + "<body><p>" + Html.escape(message) + "</p></body></html>";
         return Response.status(status).type(MediaType.TEXT_HTML_TYPE.withCharset("UTF-8")).entity(html).build();
     }
 

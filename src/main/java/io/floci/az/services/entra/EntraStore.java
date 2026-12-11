@@ -5,6 +5,7 @@ import io.floci.az.core.JacksonConfig;
 import io.floci.az.core.Resettable;
 import io.floci.az.core.StoredObject;
 import io.floci.az.services.entra.EntraModels.AuthorizationCode;
+import io.floci.az.services.entra.EntraModels.DeviceAuthorization;
 import io.floci.az.services.entra.EntraModels.PendingSignIn;
 import io.floci.az.services.entra.EntraModels.RefreshToken;
 import io.floci.az.services.entra.EntraModels.Tenant;
@@ -42,6 +43,8 @@ public class EntraStore implements Resettable {
     private static final String TENANT_PREFIX     = "tenant:";
     private static final String AUTHCODE_PREFIX   = "authcode:";
     private static final String PENDING_PREFIX    = "pending:";
+    private static final String DEVICE_PREFIX     = "device:";
+    private static final String USER_CODE_PREFIX  = "usercode:";
     private static final String REFRESH_PREFIX = "refresh:";
 
     /** Well-known dev credentials, documented so SDK clients can authenticate with no setup. */
@@ -97,7 +100,8 @@ public class EntraStore implements Resettable {
         Set<String> doomed = new HashSet<>();
         for (String key : Set.copyOf(store.keys())) {
             if (key.startsWith(TENANT_PREFIX) || key.startsWith(AUTHCODE_PREFIX) || key.startsWith(REFRESH_PREFIX)
-                    || key.startsWith(PENDING_PREFIX)) {
+                    || key.startsWith(PENDING_PREFIX) || key.startsWith(DEVICE_PREFIX)
+                    || key.startsWith(USER_CODE_PREFIX)) {
                 doomed.add(key);
             }
         }
@@ -141,6 +145,30 @@ public class EntraStore implements Resettable {
         Optional<StoredObject> stored = store.get(storeKey);
         stored.ifPresent(obj -> store.delete(storeKey));
         return stored.map(obj -> parse(obj.data(), PendingSignIn.class, obj.key()));
+    }
+
+    /** Stores a device code sign-in, findable by its device code and by its user code. */
+    public synchronized void putDeviceAuthorization(DeviceAuthorization authorization) {
+        write(DEVICE_PREFIX + authorization.deviceCode(), authorization);
+        write(USER_CODE_PREFIX + authorization.userCode(), authorization.deviceCode());
+    }
+
+    public Optional<DeviceAuthorization> deviceAuthorization(String deviceCode) {
+        return read(DEVICE_PREFIX + deviceCode, DeviceAuthorization.class);
+    }
+
+    public Optional<DeviceAuthorization> deviceAuthorizationByUserCode(String userCode) {
+        return read(USER_CODE_PREFIX + userCode, String.class).flatMap(this::deviceAuthorization);
+    }
+
+    /** Removes a device code sign-in, so its tokens are handed out once. */
+    public synchronized Optional<DeviceAuthorization> consumeDeviceAuthorization(String deviceCode) {
+        Optional<DeviceAuthorization> found = deviceAuthorization(deviceCode);
+        found.ifPresent(authorization -> {
+            store.delete(DEVICE_PREFIX + deviceCode);
+            store.delete(USER_CODE_PREFIX + authorization.userCode());
+        });
+        return found;
     }
 
     public synchronized String issueRefreshToken(RefreshToken grant) {

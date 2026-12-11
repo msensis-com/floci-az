@@ -99,6 +99,7 @@ public class ScopeResolver {
     public static boolean isEntraPath(String path) {
         return "oidc/userinfo".equals(path) || path.contains("oauth2/v2.0/token") || path.endsWith("oauth2/token")
             || path.contains("oauth2/v2.0/authorize")
+            || path.endsWith("oauth2/v2.0/devicecode") || path.endsWith("oauth2/devicecode")
             || path.endsWith("discovery/v2.0/keys")
             || path.endsWith(".well-known/openid-configuration")
             || isUserRealmPath(path)

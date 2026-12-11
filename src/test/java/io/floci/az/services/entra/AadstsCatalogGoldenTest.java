@@ -101,6 +101,14 @@ class AadstsCatalogGoldenTest {
                 new Entry(7000218, "unsupported_grant_type", 400,
                         "The resource owner password grant is not served in access mode: sign in through /authorize "
                                 + "or the device code flow, where the organization's Entra ID tenant authenticates you."));
+        GOLDEN.put(AadstsError.DEVICE_AUTHORIZATION_PENDING,
+                new Entry(70016, "authorization_pending", 400,
+                        "OAuth 2.0 device flow error. Authorization is pending. Continue polling."));
+        GOLDEN.put(AadstsError.DEVICE_CODE_EXPIRED, new Entry(70019, "expired_token", 400, "Verification code expired."));
+        GOLDEN.put(AadstsError.DEVICE_AUTHORIZATION_DECLINED,
+                new Entry(70000, "authorization_declined", 400, "The user declined the sign-in."));
+        GOLDEN.put(AadstsError.DEVICE_CODE_INVALID,
+                new Entry(70000, "invalid_grant", 400, "The device code is invalid or has already been redeemed."));
         GOLDEN.put(AadstsError.SERIALISATION_FAILED,
                 new Entry(50000, "server_error", 500, "serialisation failed"));
     }

@@ -102,8 +102,39 @@ public final class EntraModels {
         String codeChallengeMethod,
         String upstreamNonce,
         String upstreamVerifier,
-        Instant expiresAt
+        Instant expiresAt,
+        String deviceCode
     ) {}
+
+    /**
+     * A device code sign-in ({@code /devicecode}): the device polls with {@code deviceCode} while the person signs in
+     * on another device with {@code userCode}. After the organization's tenant signs them in, {@code signedInUser}
+     * holds who they are until they confirm on the page with {@code confirmToken}; only then is {@code approved}
+     * set, and the device's next poll gets its tokens.
+     */
+    public record DeviceAuthorization(
+        String deviceCode,
+        String userCode,
+        String tenantId,
+        String directoryTenantId,
+        String clientId,
+        String scope,
+        String signedInUser,
+        String confirmToken,
+        boolean approved,
+        boolean declined,
+        Instant expiresAt
+    ) {
+        DeviceAuthorization signedIn(String userObjectId, String token) {
+            return new DeviceAuthorization(deviceCode, userCode, tenantId, directoryTenantId, clientId, scope,
+                userObjectId, token, false, false, expiresAt);
+        }
+
+        DeviceAuthorization decided(boolean approve) {
+            return new DeviceAuthorization(deviceCode, userCode, tenantId, directoryTenantId, clientId, scope,
+                signedInUser, null, approve, !approve, expiresAt);
+        }
+    }
 
     /** Refresh consent; only a SHA-256 digest of its opaque bearer token is stored as the key. */
     public record RefreshToken(String tenantId, String directoryTenantId, String clientId, String userObjectId,

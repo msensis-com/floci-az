@@ -60,6 +60,11 @@ public enum AadstsError {
     PASSWORD_GRANT_DISABLED(7000218, "unsupported_grant_type", 400,
             "The resource owner password grant is not served in access mode: sign in through /authorize or the "
                     + "device code flow, where the organization's Entra ID tenant authenticates you."),
+    DEVICE_AUTHORIZATION_PENDING(70016, "authorization_pending", 400,
+            "OAuth 2.0 device flow error. Authorization is pending. Continue polling."),
+    DEVICE_CODE_EXPIRED(70019, "expired_token", 400, "Verification code expired."),
+    DEVICE_AUTHORIZATION_DECLINED(70000, "authorization_declined", 400, "The user declined the sign-in."),
+    DEVICE_CODE_INVALID(70000, "invalid_grant", 400, "The device code is invalid or has already been redeemed."),
     SERIALISATION_FAILED(50000, "server_error", 500, "serialisation failed");
 
     private final int code;

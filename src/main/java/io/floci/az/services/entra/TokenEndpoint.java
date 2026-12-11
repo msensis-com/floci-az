@@ -59,6 +59,9 @@ public class TokenEndpoint implements EntraEndpoint {
     private static Map<String, GrantHandler> indexByGrantType(Iterable<GrantHandler> handlers) {
         Map<String, GrantHandler> byType = new TreeMap<>();
         for (GrantHandler handler : handlers) {
+            if (!handler.available()) {
+                continue;
+            }
             GrantHandler previous = byType.put(handler.grantType(), handler);
             if (previous != null) {
                 throw new IllegalStateException("Two Entra grant handlers claim grant_type '"

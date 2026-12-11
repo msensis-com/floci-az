@@ -93,7 +93,7 @@ public class DeviceCodeGrant implements GrantHandler {
         String refreshToken = null;
         if (request.v2() && Scopes.values(scope).contains("offline_access")) {
             refreshToken = store.issueRefreshToken(new RefreshToken(request.tenantId(), device.directoryTenantId(),
-                device.clientId(), user.id(), scope, false, false, RefreshTokenGrant.expiry(false)));
+                device.clientId(), user.id(), scope, false, false, userClaims.refreshTokenExpiry(false)));
         }
         String clientInfo = "1".equals(request.form().get("client_info"))
             ? responses.clientInfo(user.id(), device.directoryTenantId()) : null;

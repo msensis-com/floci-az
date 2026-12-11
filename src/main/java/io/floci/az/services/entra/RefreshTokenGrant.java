@@ -86,7 +86,7 @@ public class RefreshTokenGrant implements GrantHandler {
                 user.displayName(), user.userPrincipalName(), user.mail()) : null;
         RefreshToken replacement = new RefreshToken(grant.tenantId(), grant.directoryTenantId(), grant.clientId(),
                 grant.userObjectId(), grant.scope(), grant.confidentialClient(), grant.spa(),
-                grant.spa() ? grant.expiresAt() : expiry(false));
+                grant.spa() || userClaims.accessMode() ? grant.expiresAt() : expiry(false));
         String renewed = store.renewRefreshToken(token, grant, replacement).orElse(null);
         if (renewed == null) {
             return responses.error(AadstsError.REFRESH_TOKEN_INVALID);

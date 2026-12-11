@@ -5,6 +5,7 @@ import io.smallrye.config.WithDefault;
 import io.smallrye.config.WithName;
 import io.smallrye.config.WithParentName;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -1158,6 +1159,14 @@ public interface EmulatorConfig {
          */
         @WithDefault("true")
         boolean personalSubscriptions();
+
+        /**
+         * How long a sign-in lasts: the refresh token it yields stops working this long after the person signed in at
+         * the organization's tenant, however often it is used, so someone who leaves the organization loses access
+         * within it. Access tokens still live {@code entra.token-lifetime-seconds} each.
+         */
+        @WithDefault("P1D")
+        Duration sessionLifetime();
     }
 
     /** {@code floci-az.access.teams[n]}: an Entra group whose members own a subscription. */

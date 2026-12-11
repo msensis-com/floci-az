@@ -66,7 +66,7 @@ public class RefreshTokenGrant implements GrantHandler {
         }
         String scope = request.scope() == null || request.scope().isBlank() ? grant.scope() : request.scope();
         DirectoryUser user = directory.user(grant.directoryTenantId(), grant.userObjectId()).orElse(null);
-        if (user == null || (config.services().entra().validateUserCredentials()
+        if (user == null || (config.userCredentialsValidated()
                 && (!user.accountEnabled() || user.passwordChangeRequired()))) {
             return responses.error(AadstsError.REFRESH_TOKEN_INVALID);
         }

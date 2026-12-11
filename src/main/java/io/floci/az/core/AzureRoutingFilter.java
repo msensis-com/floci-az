@@ -4,6 +4,7 @@ import io.floci.az.config.EmulatorConfig;
 import io.floci.az.core.RouteOutcome.Fallthrough;
 import io.floci.az.core.RouteOutcome.Handled;
 import io.floci.az.core.ServiceRoutes.SuffixRoute;
+import io.floci.az.core.access.AccessGate;
 import io.floci.az.core.cloud.ScopeContext;
 import io.floci.az.core.cloud.ScopeResolver;
 import io.smallrye.mutiny.Uni;
@@ -43,6 +44,7 @@ public class AzureRoutingFilter {
     private final ScopeResolver scopeResolver;
     private final Vertx vertx;
     private final EmulatorConfig config;
+    private final AccessGate accessGate;
 
     /**
      * The routing chain, in priority order. Each stage either handles the request, hands it to
@@ -55,8 +57,9 @@ public class AzureRoutingFilter {
 
     @Inject
     public AzureRoutingFilter(AzureServiceRegistry serviceRegistry, RouteDispatcher dispatcher, ArmRouter armRouter,
-            ScopeResolver scopeResolver, Vertx vertx, EmulatorConfig config) {
+            ScopeResolver scopeResolver, Vertx vertx, EmulatorConfig config, AccessGate accessGate) {
         this.serviceRegistry = serviceRegistry;
+        this.accessGate = accessGate;
         this.dispatcher = dispatcher;
         this.armRouter = armRouter;
         this.scopeResolver = scopeResolver;
@@ -241,6 +244,11 @@ public class AzureRoutingFilter {
         if (wantsConsolePage(requestContext.getMethod(), requestContext.getUriInfo().getPath(),
                 requestUri.getRawQuery(), httpHeaders.getHeaderString(HttpHeaders.ACCEPT),
                 isAccountHost(requestUri.getHost()))) {
+            Optional<Response> refused = accessGate.checkEmulatorPath(CONSOLE_PAGE_PATH,
+                httpHeaders.getHeaderString(HttpHeaders.AUTHORIZATION));
+            if (refused.isPresent()) {
+                return Uni.createFrom().item(refused.get());
+            }
             // A browser opening the emulator's root gets floci-az's dashboard page, as floci-aws's root does; it
             // does not start the console. The rewrite happens here, before resource matching, and only for a
             // request that asks for HTML: the Cosmos SDKs read their DatabaseAccount at "/" with
@@ -294,7 +302,9 @@ public class AzureRoutingFilter {
         String encodedPath = trimLeadingSlash(rawPath);
 
         if (isEmulatorAdminPath(path)) {
-            return null;
+            // Emulator endpoints are plain JAX-RS resources, so access mode checks them here or nowhere.
+            return accessGate.checkEmulatorPath(path, headers.getHeaderString(HttpHeaders.AUTHORIZATION))
+                .orElse(null);
         }
 
         LOGGER.infof("Incoming request: %s %s", requestContext.getMethod(), path);
@@ -457,6 +467,10 @@ public class AzureRoutingFilter {
         if (!ctx.path().startsWith("metadata/identity/")) {
             return Fallthrough.TO_NEXT_STAGE;
         }
+        Optional<Response> refused = accessGate.checkInternalOnly(ctx.remoteAddress(), ctx.headers());
+        if (refused.isPresent()) {
+            return new Handled(refused.get());
+        }
         // Managed Identity disabled: fall through to JAX-RS (404) rather than misrouting the path.
         return dispatchWithoutAuth(ctx, "managedidentity", "IMDS");
     }
@@ -478,6 +492,10 @@ public class AzureRoutingFilter {
         if (!config.services().managedIdentity().enabled()
                 || !config.services().managedIdentity().appServiceEnabled()) {
             return Fallthrough.TO_JAX_RS;
+        }
+        Optional<Response> refused = accessGate.checkInternalOnly(ctx.remoteAddress(), ctx.headers());
+        if (refused.isPresent()) {
+            return new Handled(refused.get());
         }
         return dispatchWithoutAuth(ctx, "managedidentity", "AppServiceMI");
     }
@@ -597,7 +615,7 @@ public class AzureRoutingFilter {
         }
 
         LOGGER.infof("Dispatching to handler: %s", handler.get().getClass().getSimpleName());
-        return handler.get().handle(dispatcher.buildRequest(ctx, accountName, serviceType, resourcePath));
+        return dispatcher.invoke(ctx, handler.get(), accountName, serviceType, resourcePath, RouteDispatcher.DIRECT);
     }
 
     /** Distinguishes blob from queue when the account name carries no service suffix. */

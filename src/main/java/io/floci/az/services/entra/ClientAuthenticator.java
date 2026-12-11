@@ -55,7 +55,7 @@ public class ClientAuthenticator {
 
     /** Whether client credentials are enforced ({@code entra.validate-client-credentials}). */
     public boolean enforced() {
-        return config.services().entra().validateClientCredentials();
+        return config.clientCredentialsValidated();
     }
 
     /**

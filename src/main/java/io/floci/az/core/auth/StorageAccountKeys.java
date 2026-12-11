@@ -7,6 +7,7 @@ import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.jboss.logging.Logger;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -37,6 +38,8 @@ import java.util.Optional;
  */
 @ApplicationScoped
 public class StorageAccountKeys implements Resettable {
+    private static final Logger LOG = Logger.getLogger(StorageAccountKeys.class);
+
 
     /** The well-known {@code devstoreaccount1} development key: {@code key1} of each account with no configured key. */
     public static final String DEVELOPMENT_KEY =
@@ -57,12 +60,20 @@ public class StorageAccountKeys implements Resettable {
 
     private final StorageBackend<String, StoredObject> store;
     private final Map<String, String> configuredKeys;
+    /** Access mode: an account's {@code key1} is never the well-known development key. */
+    private final boolean accessMode;
     private final SecureRandom random = new SecureRandom();
 
     @Inject
     public StorageAccountKeys(StorageFactory storageFactory, EmulatorConfig config) {
         this.store = storageFactory.create(STORE);
-        this.configuredKeys = Map.copyOf(config.auth().storageAccountKeys());
+        this.accessMode = config.access().enabled();
+        Map<String, String> configured = new HashMap<>(config.auth().storageAccountKeys());
+        if (accessMode && configured.values().removeIf(DEVELOPMENT_KEY::equals)) {
+            LOG.warn("Access mode ignores storage account keys configured as the well-known development key: "
+                + "those accounts get random keys, read them with listKeys");
+        }
+        this.configuredKeys = Map.copyOf(configured);
         for (String key : configuredKeys.values()) {
             if (Base64.getDecoder().decode(key).length == 0) {
                 throw new IllegalArgumentException("Storage account keys must not be empty");
@@ -117,7 +128,9 @@ public class StorageAccountKeys implements Resettable {
     private synchronized Map<String, String> signingKeys(String account) {
         Optional<StoredObject> stored = store.get(id(account));
         if (stored.isEmpty()) {
-            return Map.of("key1", configuredKeys.getOrDefault(account, DEVELOPMENT_KEY));
+            // In access mode an account nobody has listed keys for has none yet, so nothing signs for it.
+            Optional<String> key1 = initialKey1(account);
+            return key1.isPresent() ? Map.of("key1", key1.get()) : Map.of();
         }
         Map<String, String> keys = new LinkedHashMap<>();
         for (String name : KEY_NAMES) {
@@ -138,10 +151,19 @@ public class StorageAccountKeys implements Resettable {
         }
         String now = Instant.now().toString();
         Map<String, String> keys = Map.of(
-                "key1", configuredKeys.getOrDefault(account, DEVELOPMENT_KEY), "key1.created", now,
+                "key1", initialKey1(account).orElseGet(this::randomKey), "key1.created", now,
                 "key2", randomKey(), "key2.created", now);
         put(account, keys);
         return keys;
+    }
+
+    /** The account's configured key, else the development key, except in access mode, which has no default. */
+    private Optional<String> initialKey1(String account) {
+        String configured = configuredKeys.get(account);
+        if (configured != null) {
+            return Optional.of(configured);
+        }
+        return accessMode ? Optional.empty() : Optional.of(DEVELOPMENT_KEY);
     }
 
     private void put(String account, Map<String, String> keys) {

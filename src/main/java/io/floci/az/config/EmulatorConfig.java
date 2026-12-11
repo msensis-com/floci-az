@@ -50,6 +50,13 @@ public interface EmulatorConfig {
 
     AuthConfig auth();
 
+    /**
+     * Access mode, for an instance reachable by people who must not share one another's resources: every request
+     * needs a credential the emulator verifies, admin endpoints need the admin group, and every strict check is on.
+     * Off by default, where floci-az stays the open local emulator it has always been.
+     */
+    AccessConfig access();
+
     DockerConfig docker();
 
     UiConfig ui();
@@ -93,6 +100,9 @@ public interface EmulatorConfig {
      * {@code parity-overrides.strict-subscriptions} overrides it either way.
      */
     default boolean strictSubscriptions() {
+        if (access().enabled()) {
+            return true;
+        }
         return parityOverrides().strictSubscriptions().orElse(parity().includes(ParityLevel.STRICT));
     }
 
@@ -148,9 +158,13 @@ public interface EmulatorConfig {
     /**
      * Whether an ARM request whose Bearer token is missing, not signed by the Entra signing key, expired, or issued
      * for another audience is refused with {@code 401}. On from {@code parity: strict} or
-     * {@code entra.validate-tokens}; {@code parity-overrides.strict-tokens} overrides both either way.
+     * {@code entra.validate-tokens}; {@code parity-overrides.strict-tokens} overrides both either way. Always on in
+     * {@link #access() access mode}.
      */
     default boolean strictTokens() {
+        if (access().enabled()) {
+            return true;
+        }
         return parityOverrides().strictTokens()
             .orElse(parity().includes(ParityLevel.STRICT) || services().entra().validateTokens());
     }
@@ -193,6 +207,9 @@ public interface EmulatorConfig {
      * {@code parity-overrides.strict-search-keys} overrides it either way.
      */
     default boolean strictSearchKeys() {
+        if (access().enabled()) {
+            return true;
+        }
         return parityOverrides().strictSearchKeys().orElse(parity().includes(ParityLevel.STRICT));
     }
 
@@ -204,6 +221,9 @@ public interface EmulatorConfig {
      * checks every SAS it serves either way.
      */
     default boolean strictStorageKeys() {
+        if (access().enabled()) {
+            return true;
+        }
         return parityOverrides().strictStorageKeys().orElse(parity().includes(ParityLevel.STRICT));
     }
 
@@ -1076,6 +1096,43 @@ public interface EmulatorConfig {
          */
         @WithDefault("8.8.8.8,8.8.4.4")
         List<String> containerFallbackServers();
+    }
+
+    /**
+     * Whether the Entra token endpoint checks a client against the directory ({@code entra.validate-client-credentials},
+     * always on in {@link #access() access mode}).
+     */
+    default boolean clientCredentialsValidated() {
+        return access().enabled() || services().entra().validateClientCredentials();
+    }
+
+    /**
+     * Whether the password and refresh grants check the directory's passwords and account status
+     * ({@code entra.validate-user-credentials}, always on in {@link #access() access mode}).
+     */
+    default boolean userCredentialsValidated() {
+        return access().enabled() || services().entra().validateUserCredentials();
+    }
+
+    /** {@code floci-az.access}: see {@link EmulatorConfig#access()}. */
+    interface AccessConfig {
+        @WithDefault("false")
+        boolean enabled();
+
+        /**
+         * Object id of the Entra group whose members may use the admin endpoints ({@code /_floci/state/reset},
+         * {@code /_admin/*}) and the web console. Without it nobody can.
+         */
+        Optional<String> adminGroup();
+
+        /**
+         * Networks, as CIDR blocks, whose callers may reach the managed identity endpoints (IMDS and App Service
+         * MSI): the Docker networks floci-az runs workloads on. A request that came through a reverse proxy
+         * (it carries {@code X-Forwarded-For}, {@code Forwarded} or {@code X-Real-IP}) never may, wherever it
+         * came from.
+         */
+        @WithDefault("127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
+        List<String> internalNetworks();
     }
 
     interface AuthConfig {

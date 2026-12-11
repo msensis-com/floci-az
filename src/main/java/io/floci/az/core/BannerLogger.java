@@ -33,6 +33,9 @@ public class BannerLogger {
         LOGGER.info("=== FLOCI - AZ Starting ===");
         LOGGER.infof("Storage mode: %s", config.storage().mode());
         LOGGER.info(parityLine(config) + parityHint(config));
+        LOGGER.info(config.access().enabled()
+                ? "Access mode: ON (every request needs a verified credential)"
+                : "Access mode: off");
         
         StringBuilder sb = new StringBuilder("\nEnabled Services:\n");
         if (config.services().blob().enabled()) {
@@ -173,8 +176,8 @@ public class BannerLogger {
         if (config.services().entra().enabled()) {
             String entraInfo = "oidc  tenant:" + config.services().entra().defaultTenantId()
                     + "  validate-tokens:" + config.services().entra().validateTokens()
-                    + "  validate-client-credentials:" + config.services().entra().validateClientCredentials()
-                    + "  validate-user-credentials:" + config.services().entra().validateUserCredentials();
+                    + "  validate-client-credentials:" + config.clientCredentialsValidated()
+                    + "  validate-user-credentials:" + config.userCredentialsValidated();
             sb.append(String.format("   %-9s [%s]  %s\n", "entra", "enabled ", entraInfo));
         }
         if (config.services().graph().enabled()) {

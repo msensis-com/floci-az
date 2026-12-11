@@ -37,7 +37,7 @@ public class PasswordGrant implements GrantHandler {
 
     @Override
     public Response handle(TokenRequest request) {
-        boolean enforced = config.services().entra().validateUserCredentials();
+        boolean enforced = config.userCredentialsValidated();
         if (enforced) {
             for (String required : new String[]{"username", "password", "client_id"}) {
                 String value = "client_id".equals(required) ? request.clientId() : request.form().get(required);

@@ -1,0 +1,17 @@
+package io.floci.az.core.access;
+
+/**
+ * What a handler's data plane needs from {@link AccessGate} in access mode. ARM requests pass the ARM request gate,
+ * which checks their tokens whatever the handler declares, so this is about every other request a handler serves.
+ */
+public enum AccessPolicy {
+    /** The handler checks no credential of its own, so access mode does not serve its data plane at all. */
+    UNHARDENED,
+    /**
+     * The handler refuses a request whose credential it cannot verify, a missing one included. The gate checks any
+     * Bearer token before the handler runs.
+     */
+    VERIFIED,
+    /** Open to anyone, as the same endpoint is in Azure: a web app's own site. The gate asks for nothing. */
+    PUBLIC
+}

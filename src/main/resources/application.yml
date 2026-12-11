@@ -435,6 +435,12 @@ floci-az:
     management-groups:
       enabled: true       # FLOCI_AZ_SERVICES_MANAGEMENT_GROUPS_ENABLED: Microsoft.Management management groups and subscription membership
 
+  access:
+    # Access mode, for an instance other people reach over a network: every request needs a credential the
+    # emulator verifies, admin endpoints need admin-group, and every strict check is on. Off: the open emulator.
+    enabled: false                  # FLOCI_AZ_ACCESS_ENABLED
+    # admin-group: <Entra group object id>   # FLOCI_AZ_ACCESS_ADMIN_GROUP
+    internal-networks: 127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
   auth:
     # Not enforced yet: every value behaves like dev. Storage account key signatures are
     # checked through parity-overrides.strict-storage-keys; every SAS the Blob service

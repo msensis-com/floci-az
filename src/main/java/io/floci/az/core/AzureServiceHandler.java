@@ -1,5 +1,6 @@
 package io.floci.az.core;
 
+import io.floci.az.core.access.AccessPolicy;
 import jakarta.ws.rs.core.Response;
 
 public interface AzureServiceHandler {
@@ -38,5 +39,15 @@ public interface AzureServiceHandler {
      */
     default boolean enabled(String serviceType) {
         return true;
+    }
+
+    /**
+     * What access mode ({@code floci-az.access.enabled}) may let through to this handler's data plane for
+     * {@code serviceType}. The default, {@link AccessPolicy#UNHARDENED}, keeps the data plane off in access mode, so a
+     * handler is only reachable there once it declares that it verifies its callers. ARM requests are checked by the
+     * ARM request gate whatever this says.
+     */
+    default AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.UNHARDENED;
     }
 }

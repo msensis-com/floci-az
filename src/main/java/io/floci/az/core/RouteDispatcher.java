@@ -2,9 +2,11 @@ package io.floci.az.core;
 
 import io.floci.az.core.RouteOutcome.Fallthrough;
 import io.floci.az.core.RouteOutcome.Handled;
+import io.floci.az.core.access.AccessGate;
 import io.floci.az.core.auth.AuthPipeline;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 
@@ -34,11 +36,13 @@ public class RouteDispatcher {
 
     private final AuthPipeline authPipeline;
     private final AzureServiceRegistry serviceRegistry;
+    private final AccessGate accessGate;
 
     @Inject
-    public RouteDispatcher(AuthPipeline authPipeline, AzureServiceRegistry serviceRegistry) {
+    public RouteDispatcher(AuthPipeline authPipeline, AzureServiceRegistry serviceRegistry, AccessGate accessGate) {
         this.authPipeline = authPipeline;
         this.serviceRegistry = serviceRegistry;
+        this.accessGate = accessGate;
     }
 
     /**
@@ -79,7 +83,22 @@ public class RouteDispatcher {
         }
         LOG.infof("Dispatching %s request to %s: %s %s (account=%s)", serviceType,
             handler.get().getClass().getSimpleName(), ctx.method(), path, account);
-        return new Handled(invocation.invoke(handler.get(), buildRequest(ctx, account, serviceType, path)));
+        return new Handled(invoke(ctx, handler.get(), account, serviceType, path, invocation));
+    }
+
+    /**
+     * Calls {@code handler} for a routed request, unless access mode refuses the request first. Every route reaches
+     * its handler through here, so no route can skip {@link AccessGate}.
+     */
+    Response invoke(RoutingContext ctx, AzureServiceHandler handler, String account, String serviceType, String path,
+                    Invocation invocation) {
+        // DIRECT is the only invocation that skips the ARM request gate; every other one runs it.
+        Optional<Response> refused = accessGate.checkServiceRequest(handler.accessPolicy(serviceType),
+            invocation != DIRECT, serviceType, ctx.headers().getHeaderString(HttpHeaders.AUTHORIZATION));
+        if (refused.isPresent()) {
+            return refused.get();
+        }
+        return invocation.invoke(handler, buildRequest(ctx, account, serviceType, path));
     }
 
     /**

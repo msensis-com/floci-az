@@ -68,7 +68,15 @@ class ParityConfigTest {
 
     private static EmulatorConfig config(ParityLevel level, Map<String, Boolean> explicit, String authMode,
                                          boolean validateTokens) {
+        return config(level, explicit, authMode, validateTokens, false);
+    }
+
+    private static EmulatorConfig config(ParityLevel level, Map<String, Boolean> explicit, String authMode,
+                                         boolean validateTokens, boolean accessMode) {
         EmulatorConfig config = mock(EmulatorConfig.class, CALLS_REAL_METHODS);
+        EmulatorConfig.AccessConfig access = mock(EmulatorConfig.AccessConfig.class);
+        when(config.access()).thenReturn(access);
+        when(access.enabled()).thenReturn(accessMode);
         EmulatorConfig.ServicesConfig services = mock(EmulatorConfig.ServicesConfig.class);
         EmulatorConfig.EntraConfig entra = mock(EmulatorConfig.EntraConfig.class);
         when(config.services()).thenReturn(services);
@@ -108,6 +116,17 @@ class ParityConfigTest {
         assertTrue(config(ParityLevel.COMPAT, Map.of(), "dev", true).strictTokens());
         assertFalse(config(ParityLevel.COMPAT, Map.of("strict-tokens", false), "dev", true).strictTokens());
         assertFalse(config(ParityLevel.COMPAT).strictTokens());
+    }
+
+    @Test
+    void accessModeForcesTheChecksThatKeepCallersApartWhateverTheOverridesSay() {
+        Map<String, Boolean> allOff = Map.of("strict-tokens", false, "strict-subscriptions", false,
+            "strict-search-keys", false, "strict-storage-keys", false);
+        EmulatorConfig config = config(ParityLevel.COMPAT, allOff, "dev", false, true);
+        assertTrue(config.strictTokens());
+        assertTrue(config.strictSubscriptions());
+        assertTrue(config.strictSearchKeys());
+        assertTrue(config.strictStorageKeys());
     }
 
     @Test

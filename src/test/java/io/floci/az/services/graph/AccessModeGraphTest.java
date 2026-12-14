@@ -13,6 +13,9 @@ import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @QuarkusTest
@@ -85,6 +88,41 @@ class AccessModeGraphTest {
         // /metadata/endpoints names the emulator's base URL as microsoftGraphResourceId, which az ad asks a token for.
         String token = AccessSignIn.token(OWNER, "o@example.com", List.of(), "http://localhost:4577//.default");
         given().header("Authorization", "Bearer " + token).when().get("/v1.0/applications").then().statusCode(200);
+    }
+
+    @Test
+    void aServicePrincipalIsCreatedFoundAndReadAsAzAdSpCreateForRbacDoes() {
+        String owner = graph(OWNER, List.of());
+        String name = "rbac-" + UUID.randomUUID();
+        // create-for-rbac first looks for a principal of that name: there is none yet, and none may be made up.
+        given().header("Authorization", owner).queryParam("$filter", "displayName eq '" + name + "'")
+            .when().get("/v1.0/servicePrincipals").then().statusCode(200).body("value", hasSize(0));
+        Response app = given().header("Authorization", owner).contentType("application/json")
+            .body("{\"displayName\":\"" + name + "\"}").when().post("/v1.0/applications");
+        String appId = app.path("appId");
+        Response created = given().header("Authorization", owner).contentType("application/json")
+            .body("{\"appId\":\"" + appId + "\",\"accountEnabled\":true}").when().post("/v1.0/servicePrincipals");
+        assertEquals(201, created.statusCode(), created.asString());
+        String spId = created.path("id");
+        given().header("Authorization", owner).queryParam("$filter", "displayName eq '" + name + "'")
+            .when().get("/v1.0/servicePrincipals").then().statusCode(200).body("value.id", contains(spId));
+        given().header("Authorization", owner).queryParam("$filter", "appId eq '" + appId + "'")
+            .when().get("/v1.0/servicePrincipals").then().body("value.id", contains(spId));
+        given().header("Authorization", owner).queryParam("$filter", "servicePrincipalNames/any(c:c eq '" + appId + "')")
+            .when().get("/v1.0/servicePrincipals").then().body("value.id", contains(spId));
+        given().header("Authorization", owner).when().get("/v1.0/servicePrincipals/" + spId)
+            .then().statusCode(200).body("appId", equalTo(appId));
+    }
+
+    @Test
+    void noServicePrincipalIsMadeUpForAnUnknownApp() {
+        String owner = graph(OWNER, List.of());
+        String unknown = UUID.randomUUID().toString();
+        given().header("Authorization", owner).queryParam("$filter", "appId eq '" + unknown + "'")
+            .when().get("/v1.0/servicePrincipals").then().statusCode(200).body("value", hasSize(0));
+        given().header("Authorization", owner).contentType("application/json").body("{\"appId\":\"" + unknown + "\"}")
+            .when().post("/v1.0/servicePrincipals").then().statusCode(400)
+            .body("error.message", containsString("does not reference a valid application object"));
     }
 
     @Test

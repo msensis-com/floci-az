@@ -14,7 +14,6 @@ import io.floci.az.services.entra.DirectoryEntitySet;
 import io.floci.az.services.entra.DirectoryObject;
 import io.floci.az.services.entra.DirectoryReader;
 import io.floci.az.services.entra.DirectoryReader.DirectoryGroup;
-import io.floci.az.services.entra.DirectoryReader.DirectoryServicePrincipal;
 import io.floci.az.services.entra.DirectoryReader.DirectoryUser;
 import io.floci.az.services.entra.GraphDirectoryStore;
 import io.floci.az.services.entra.TenantResolver;
@@ -149,10 +148,11 @@ public class GraphServiceHandler implements AzureServiceHandler {
         if (segments.length == 1 && "groups".equals(segments[0])) {
             return "GET".equals(request.method()) ? listGroups(request) : methodNotAllowed();
         }
-        if (segments.length == 1 && "servicePrincipals".equals(segments[0])) {
-            return "GET".equals(request.method())
-                    ? servicePrincipals(request.queryParams().get("$filter"))
-                    : methodNotAllowed();
+        // Outside access mode an unknown appId still answers a placeholder, as it always has; in access mode, nothing.
+        Response servicePrincipals = new GraphServicePrincipals(store, mapper, tenantId(), graphBase(request),
+                !accessGate.enabled()).handle(request, segments);
+        if (servicePrincipals != null) {
+            return servicePrincipals;
         }
         if (segments.length == 3 && "users".equals(segments[0]) && "getMemberGroups".equals(segments[2])) {
             return "POST".equals(request.method())
@@ -242,26 +242,6 @@ public class GraphServiceHandler implements AzureServiceHandler {
 
     /** azurerm calls {@code GET /v1.0/servicePrincipals?$filter=appId eq '{clientId}'} during provider init. */
     /** The principal the directory holds for the appId, so its id is the {@code oid} the token endpoint issues; a fixed id for an unknown app. */
-    private Response servicePrincipals(String filter) {
-        String appId = extractAppId(filter);
-        String id = directory.servicePrincipalByAppId(config.services().entra().defaultTenantId(), appId)
-                .map(DirectoryServicePrincipal::id)
-                .orElse("00000000-0000-0000-0000-000000000010");
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("value", List.of(Map.of("id", id, "appId", appId)));
-        return json(body);
-    }
-
-    private static String extractAppId(String filter) {
-        if (filter != null) {
-            String[] parts = filter.split("'");
-            if (parts.length >= 2) {
-                return parts[1];
-            }
-        }
-        return "00000000-0000-0000-0000-000000000003";
-    }
-
     /** {@code id} may be the user's object id or userPrincipalName, as real Graph accepts both. */
     private Response getMemberGroups(String userIdOrUpn, AzureRequest request) {
         String tenantId = tenantId();

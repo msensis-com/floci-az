@@ -12,8 +12,9 @@ describe('audienceForPath', () => {
         expect(audienceForPath('/acct-table/Tables')).toBe(AUDIENCES.storage)
     })
 
-    test('names no audience for a data plane that takes no Entra token', () => {
-        expect(audienceForPath('/devstoreaccount1-cosmos/dbs')).toBeNull()
-        expect(audienceForPath('/x-appconfig/kv')).toBeNull()
+    test('sends the ARM token to a data plane that takes no Entra token of its own', () => {
+        expect(audienceForPath('/devstoreaccount1-cosmos/dbs')).toBe(AUDIENCES.arm)
+        expect(audienceForPath('/devstoreaccount1-functions/admin/apps')).toBe(AUDIENCES.arm)
+        expect(audienceForPath('/x-appconfig/kv')).toBe(AUDIENCES.arm)
     })
 })

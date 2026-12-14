@@ -39,13 +39,15 @@ export function currentSession(): ConsoleSession | undefined {
 /**
  * The audience a Floci-AZ path is served for: ARM at `/subscriptions`, `/providers` and
  * `/tenants`; Graph at `/v1.0`; Key Vault for `{vault}-keyvault`; storage for an account's
- * blob, queue, table and Data Lake paths. Null for a data plane that takes no Entra token.
+ * blob, queue, table and Data Lake paths. Any other data plane (Cosmos DB, Functions, App
+ * Configuration, ...) gets the ARM token: Floci-AZ in access mode serves the ones that check
+ * no caller to admins only, and needs a token it issued to tell who is asking.
  */
-export function audienceForPath(path: string): Audience | null {
+export function audienceForPath(path: string): Audience {
     const first = path.replace(/^\/+/, '').split(/[/?]/)[0] ?? ''
     if (first === 'subscriptions' || first === 'providers' || first === 'tenants') return AUDIENCES.arm
     if (first === 'v1.0') return AUDIENCES.graph
     if (first.endsWith('-keyvault')) return AUDIENCES.vault
     if (!first.includes('-') || /-(queue|table|dfs)$/.test(first)) return AUDIENCES.storage
-    return null
+    return AUDIENCES.arm
 }

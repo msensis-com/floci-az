@@ -87,9 +87,12 @@ class AccessGateTest {
     }
 
     @Test
-    void anUnhardenedDataPlaneIsOffButItsArmRequestsStillPassToTheArmGate() {
+    void anUnhardenedDataPlaneServesAdminsOnlyButItsArmRequestsStillPassToTheArmGate() {
         AccessGate gate = gate(true);
-        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", ADMIN_TOKEN, Set.of())));
+        assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", ADMIN_TOKEN, Set.of())));
+        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", USER_TOKEN, Set.of())));
+        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", FORGED_TOKEN, Set.of())));
+        assertEquals(503, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, false, "cosmos", null, Set.of())));
         assertEquals(200, status(gate.checkServiceRequest(AccessPolicy.UNHARDENED, true, "cosmos", null, Set.of())));
     }
 

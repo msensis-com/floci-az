@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  *       forwarded.</li>
  *   <li>A data-plane request reaches only a handler that verifies its callers ({@link AccessPolicy#VERIFIED}), or one
  *       that is public in Azure too ({@link AccessPolicy#PUBLIC}), and any Bearer token it carries must be one this
- *       emulator issued.</li>
+ *       emulator issued. A handler that verifies nobody ({@link AccessPolicy#UNHARDENED}) serves admins only.</li>
  * </ul>
  */
 @ApplicationScoped
@@ -133,8 +133,12 @@ public class AccessGate {
         }
         return switch (policy) {
             case PUBLIC -> Optional.empty();
-            case UNHARDENED -> Optional.of(error(Response.Status.SERVICE_UNAVAILABLE, "ServiceDisabled",
-                "The " + serviceType + " data plane is not served in access mode: it does not verify its callers yet."));
+            // An admin may do anything anyway, so a data plane that checks nobody is safe to serve to one.
+            case UNHARDENED -> isBearer(authorization) && validator.validate(authorization, audience -> true).isEmpty()
+                    && isAdmin(authorization)
+                ? Optional.empty()
+                : Optional.of(error(Response.Status.SERVICE_UNAVAILABLE, "ServiceDisabled", "The " + serviceType
+                    + " data plane is served to admins only in access mode: it does not verify its callers yet."));
             case VERIFIED -> isBearer(authorization) ? bearerRejection(authorization, audiences) : Optional.empty();
             case BEARER -> authorization == null || authorization.isBlank() ? Optional.empty()
                 : isBearer(authorization) ? bearerRejection(authorization, audiences)

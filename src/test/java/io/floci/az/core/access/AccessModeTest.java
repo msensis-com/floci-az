@@ -66,9 +66,15 @@ class AccessModeTest {
     }
 
     @Test
-    void aDataPlaneThatVerifiesNothingIsOff() {
+    void aDataPlaneThatVerifiesNothingServesAdminsOnly() {
         given().when().get("/devstoreaccount1-cosmos/dbs").then().statusCode(503)
             .body("error.code", equalTo("ServiceDisabled"));
+        given().header("Authorization", "Bearer " + token()).when().get("/devstoreaccount1-cosmos/dbs")
+            .then().statusCode(503);
+        given().header("Authorization", "Bearer " + adminToken()).when().get("/devstoreaccount1-cosmos/dbs")
+            .then().statusCode(200);
+        given().header("Authorization", "Bearer " + adminToken()).when().get("/devstoreaccount1-functions/admin/apps")
+            .then().statusCode(200);
     }
 
     @Test

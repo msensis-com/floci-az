@@ -5,7 +5,10 @@ package io.floci.az.core.access;
  * which checks their tokens whatever the handler declares, so this is about every other request a handler serves.
  */
 public enum AccessPolicy {
-    /** The handler checks no credential of its own, so access mode does not serve its data plane at all. */
+    /**
+     * The handler checks no credential of its own, so access mode serves its data plane only to a member of the admin
+     * group, with a token the emulator issued.
+     */
     UNHARDENED,
     /**
      * The handler refuses a request whose credential it cannot verify, a missing one included. The gate checks any

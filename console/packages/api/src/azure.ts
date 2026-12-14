@@ -31,8 +31,7 @@ export class AzureRestRuntimeClient implements AzureRuntimeClient {
     async fetch(path: string, init: RequestInit, options: AzureRuntimeFetchOptions = {}): Promise<Response | null> {
         // A console that signs people in calls Floci-AZ as the person, with their token for the
         // service the path reaches; it replaces any placeholder token an adapter sends.
-        const audience = audienceForPath(path)
-        const personToken = audience ? await activeSignIn()?.accessToken(audience) : null
+        const personToken = await activeSignIn()?.accessToken(audienceForPath(path))
         let res: Response
         try {
             res = await globalThis.fetch(`${this.endpoint}${path}`, {

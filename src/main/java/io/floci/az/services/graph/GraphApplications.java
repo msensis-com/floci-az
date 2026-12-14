@@ -500,6 +500,20 @@ final class GraphApplications {
      * The Graph {@code application} resource: Graph's defaults for a new registration, overlaid with every
      * property the registration was written with; {@code secretText} is never returned here.
      */
+    /** The applications {@code principalId} owns, typed as {@code /me/ownedObjects} lists them. */
+    List<Map<String, Object>> ownedBy(String principalId) {
+        List<Map<String, Object>> owned = new ArrayList<>();
+        for (DirectoryObject app : store.list(tenantId, DirectoryEntitySet.APPLICATIONS)) {
+            if (store.links(tenantId, app.id(), GraphDirectoryStore.OWNERS).stream().anyMatch(principalId::equalsIgnoreCase)) {
+                Map<String, Object> typed = new LinkedHashMap<>();
+                typed.put("@odata.type", "#microsoft.graph.application");
+                typed.putAll(application(app, false));
+                owned.add(typed);
+            }
+        }
+        return owned;
+    }
+
     Map<String, Object> application(DirectoryObject app, boolean withContext) {
         Map<String, Object> body = new LinkedHashMap<>();
         if (withContext) {

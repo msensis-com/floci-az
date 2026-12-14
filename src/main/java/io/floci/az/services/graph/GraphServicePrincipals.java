@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -143,6 +144,23 @@ final class GraphServicePrincipals {
             });
         return Response.status(201).entity(write(withContext(servicePrincipal(sp), "$metadata#servicePrincipals/$entity")))
             .type(MediaType.APPLICATION_JSON).build();
+    }
+
+    /**
+     * The service principals of the applications {@code appIds} names, typed as {@code /me/ownedObjects} lists them. A
+     * principal's owners are not recorded here, so a principal is taken to be owned by whoever owns its application,
+     * which created it.
+     */
+    List<Map<String, Object>> ofApplications(Set<String> appIds) {
+        return store.list(tenantId, DirectoryEntitySet.SERVICE_PRINCIPALS).stream()
+            .filter(sp -> sp.text("appId") != null && appIds.contains(sp.text("appId").toLowerCase(Locale.ROOT)))
+            .map(sp -> {
+                Map<String, Object> typed = new LinkedHashMap<>();
+                typed.put("@odata.type", "#microsoft.graph.servicePrincipal");
+                typed.putAll(servicePrincipal(sp));
+                return typed;
+            })
+            .toList();
     }
 
     /** A service principal as Graph returns one, with the properties the Azure CLI reads. */

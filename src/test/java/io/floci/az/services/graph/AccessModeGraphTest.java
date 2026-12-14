@@ -13,6 +13,8 @@ import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.contains;
@@ -123,6 +125,33 @@ class AccessModeGraphTest {
         given().header("Authorization", owner).contentType("application/json").body("{\"appId\":\"" + unknown + "\"}")
             .when().post("/v1.0/servicePrincipals").then().statusCode(400)
             .body("error.message", containsString("does not reference a valid application object"));
+    }
+
+    @Test
+    void meOwnedObjectsListsTheCallersAppsAndTheirPrincipals() {
+        String owner = graph(OWNER, List.of());
+        Response app = createApp(owner);
+        String appId = app.path("appId");
+        given().header("Authorization", owner).when().get("/v1.0/me/ownedObjects").then().statusCode(200)
+            .body("value.findAll { it.'@odata.type' == '#microsoft.graph.application' }.appId", hasItem(appId))
+            .body("value.findAll { it.'@odata.type' == '#microsoft.graph.servicePrincipal' }.appId", hasItem(appId));
+        given().header("Authorization", graph(STRANGER, List.of())).when().get("/v1.0/me/ownedObjects")
+            .then().statusCode(200).body("value.appId", not(hasItem(appId)));
+    }
+
+    @Test
+    void anAppOnlyTokenHasNoMe() {
+        String owner = graph(OWNER, List.of());
+        Response app = createApp(owner);
+        Response password = addPassword(owner, app.path("id"));
+        String appToken = given().formParam("grant_type", "client_credentials")
+            .formParam("client_id", (String) app.path("appId"))
+            .formParam("client_secret", (String) password.path("secretText"))
+            .formParam("scope", "https://graph.microsoft.com/.default")
+            .when().post("/" + AccessSignIn.TENANT + "/oauth2/v2.0/token")
+            .then().statusCode(200).extract().path("access_token");
+        given().header("Authorization", "Bearer " + appToken).when().get("/v1.0/me/ownedObjects")
+            .then().statusCode(400).body("error.message", containsString("delegated"));
     }
 
     @Test

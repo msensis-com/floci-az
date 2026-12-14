@@ -28,13 +28,16 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Microsoft Graph emulation — a narrow slice at {@code /v1.0/...}, reached via
@@ -147,6 +150,9 @@ public class GraphServiceHandler implements AzureServiceHandler {
 
         if (segments.length == 1 && "groups".equals(segments[0])) {
             return "GET".equals(request.method()) ? listGroups(request) : methodNotAllowed();
+        }
+        if (segments.length == 2 && "me".equals(segments[0]) && "ownedObjects".equals(segments[1])) {
+            return "GET".equals(request.method()) ? ownedObjects(request) : methodNotAllowed();
         }
         // Outside access mode an unknown appId still answers a placeholder, as it always has; in access mode, nothing.
         Response servicePrincipals = new GraphServicePrincipals(store, mapper, tenantId(), graphBase(request),
@@ -352,6 +358,30 @@ public class GraphServiceHandler implements AzureServiceHandler {
         } catch (Exception e) {
             return graphError(500, "InternalServerError", "serialisation failed");
         }
+    }
+
+    /**
+     * {@code GET /me/ownedObjects}: the applications the signed-in user owns and their service principals, as
+     * {@code az ad app list --show-mine} and {@code az ad sp list --show-mine} read them. An app-only token has no
+     * {@code /me}, as in Graph.
+     */
+    private Response ownedObjects(AzureRequest request) {
+        BearerClaims claims = BearerClaims.of(request);
+        if (claims.oid() == null || "app".equals(claims.idtyp())) {
+            return graphError(400, "Request_BadRequest",
+                "/me request is only valid with delegated authentication flow.");
+        }
+        GraphApplications applications = new GraphApplications(store, mapper, random, graphBase(request),
+                config.services().entra().defaultTenantId());
+        List<Map<String, Object>> owned = new ArrayList<>(applications.ownedBy(claims.oid()));
+        Set<String> appIds = owned.stream().map(app -> String.valueOf(app.get("appId")).toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        owned.addAll(new GraphServicePrincipals(store, mapper, tenantId(), graphBase(request), false)
+                .ofApplications(appIds));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("@odata.context", graphBase(request) + "$metadata#directoryObjects");
+        body.put("value", owned);
+        return json(body);
     }
 
     private Response insufficientPrivileges() {

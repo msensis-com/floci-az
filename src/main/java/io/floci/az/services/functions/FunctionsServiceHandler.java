@@ -8,6 +8,8 @@ import io.floci.az.core.JacksonConfig;
 import io.floci.az.core.Resettable;
 import io.floci.az.core.ServiceRoutes;
 import io.floci.az.core.StoredObject;
+import io.floci.az.core.access.AccessPolicy;
+import io.floci.az.services.authorization.DataPlaneAuthorizer;
 import io.floci.az.services.functions.FunctionModels.AppListResponse;
 import io.floci.az.services.functions.FunctionModels.AppResponse;
 import io.floci.az.services.functions.FunctionModels.CreateAppRequest;
@@ -24,15 +26,18 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.Logger;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -52,6 +57,7 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
 
     private static final String APP_PREFIX  = "__app__:";
 
+    private final DataPlaneAuthorizer dataPlane;
     private final StorageBackend<String, StoredObject> store;
     private final FunctionCodeStore codeStore;
     private final FunctionsExecutorService executor;
@@ -64,7 +70,9 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                                    FunctionCodeStore codeStore,
                                    FunctionsExecutorService executor,
                                    WarmPool warmPool,
-                                   EmulatorConfig config) {
+                                   EmulatorConfig config,
+                                   DataPlaneAuthorizer dataPlane) {
+        this.dataPlane = dataPlane;
         this.store     = storageFactory.create("functions");
         this.codeStore = codeStore;
         this.executor  = executor;
@@ -82,6 +90,11 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
     @Override
     public boolean enabled(String serviceType) {
         return config.services().functions().enabled();
+    }
+
+    @Override
+    public AccessPolicy accessPolicy(String serviceType) {
+        return AccessPolicy.VERIFIED;
     }
 
     @Override
@@ -122,6 +135,10 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
         }
 
         String appName = parts[1];
+        Optional<Response> refused = refusal(request, appName, siteAction(method, parts.length == 2));
+        if (refused.isPresent()) {
+            return refused.get();
+        }
 
         if (parts.length == 2) {
             // admin/apps/{appName}
@@ -203,6 +220,13 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
     }
 
     private Response listApps(AzureRequest request) {
+        if (dataPlane.enabled()) {
+            Optional<Response> unauthenticated = refusal(request, "", "Microsoft.Web/sites/read")
+                .filter(response -> response.getStatus() == 401);
+            if (unauthenticated.isPresent()) {
+                return unauthenticated.get();
+            }
+        }
         String prefix = appKey(request.accountName(), "");
         List<AppResponse> apps = store.scan(k -> k.startsWith(prefix)).stream()
                 .filter(so -> so.key().startsWith(APP_PREFIX))
@@ -211,6 +235,8 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                     catch (JacksonException e) { return null; }
                 })
                 .filter(Objects::nonNull)
+                // Access mode lists the apps the caller may read, as ARM lists the sites they can see.
+                .filter(app -> dataPlane.functionAppRefusal(request, app.name(), "Microsoft.Web/sites/read").isEmpty())
                 .collect(Collectors.toList());
         return Response.ok(new AppListResponse(apps)).type(MediaType.APPLICATION_JSON).build();
     }
@@ -359,6 +385,11 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                     "Function '" + funcName + "' not found in app '" + appName + "'", 404);
         }
 
+        Optional<Response> refused = invocationRefusal(request, appName, fnSo.get());
+        if (refused.isPresent()) {
+            return refused.get();
+        }
+
         if (config.services().functions().mocked()) {
             // Mocked mode: no runtime container is launched, so user code cannot execute.
             // Return a synthetic 200 stub so callers get a success shape.
@@ -453,6 +484,64 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
 
     private static String fnScanPrefix(String account, String appName) {
         return account + "/" + appName + "/";
+    }
+
+    /**
+     * Access mode's refusal for invoking a function: none for an anonymous one, which Azure serves to anyone. Azure asks
+     * a function key for any other; floci-az has none, so it asks a token with a role on the app instead.
+     */
+    private Optional<Response> invocationRefusal(AzureRequest request, String appName, StoredObject function) {
+        if (!dataPlane.enabled()) {
+            return Optional.empty();
+        }
+        try {
+            if (isAnonymous(readDefinition(function))) {
+                return Optional.empty();
+            }
+        } catch (IOException | JacksonException e) {
+            LOG.debugv("Could not read function {0}, so it is not taken to be anonymous: {1}", function.key(),
+                e.getMessage());
+        }
+        return refusal(request, appName, "Microsoft.Web/sites/read");
+    }
+
+    /** The action a management call needs on the app's ARM site: deleting the app itself is a delete. */
+    private static String siteAction(String method, boolean appItself) {
+        return switch (method.toUpperCase(Locale.ROOT)) {
+            case "GET", "HEAD" -> "Microsoft.Web/sites/read";
+            case "DELETE" -> appItself ? "Microsoft.Web/sites/delete" : "Microsoft.Web/sites/write";
+            default -> "Microsoft.Web/sites/write";
+        };
+    }
+
+    /** The refusal access mode answers for the caller of {@code appName}: 401 without a token, 403 without the role. */
+    private Optional<Response> refusal(AzureRequest request, String appName, String action) {
+        return dataPlane.functionAppRefusal(request, appName, action).map(reason -> reason.startsWith("This request needs")
+            ? error("Unauthorized", reason, 401) : error("AuthorizationFailed", reason, 403));
+    }
+
+    /**
+     * Whether an HTTP function is open to anyone, as Azure serves one whose trigger says {@code authLevel: anonymous}.
+     * A function whose trigger is defined in code (the Python v2 layout) is not taken to be.
+     */
+    private boolean isAnonymous(FunctionDefinition definition) {
+        if (definition.codeLocalPath() == null || definition.packageRootLayout()) {
+            return false;
+        }
+        Path functionJson = Path.of(definition.codeLocalPath()).resolve("function.json");
+        try {
+            JsonNode bindings = mapper.readTree(Files.readString(functionJson)).path("bindings");
+            for (JsonNode binding : bindings) {
+                if ("httpTrigger".equalsIgnoreCase(binding.path("type").asString(""))) {
+                    return "anonymous".equalsIgnoreCase(binding.path("authLevel").asString(""));
+                }
+            }
+            return false;
+        } catch (IOException | JacksonException e) {
+            LOG.debugv("Could not read {0}, so the function is not taken to be anonymous: {1}", functionJson,
+                e.getMessage());
+            return false;
+        }
     }
 
     private static Response error(String code, String message, int status) {

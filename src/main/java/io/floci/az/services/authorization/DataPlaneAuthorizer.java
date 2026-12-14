@@ -278,6 +278,42 @@ public class DataPlaneAuthorizer {
         return false;
     }
 
+    // ── Functions ───────────────────────────────────────────────────────────────
+
+    /**
+     * Why the caller may not use function app {@code appName} for {@code action} ({@code Microsoft.Web/sites/read},
+     * {@code .../write}, {@code .../delete}); empty when they may. The app is the ARM site of the same name, and the
+     * caller's roles there decide, as they decide for its Kudu deployments in Azure. An app with no ARM site, made on
+     * the Functions API alone, is for admins only. Needs a Bearer token: the access gate has already checked it is one
+     * the emulator issued.
+     */
+    public Optional<String> functionAppRefusal(AzureRequest request, String appName, String action) {
+        if (!access.enabled()) {
+            return Optional.empty();
+        }
+        String authorization = request.headers() == null ? null
+            : request.headers().getHeaderString(HttpHeaders.AUTHORIZATION);
+        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return Optional.of("This request needs a Bearer token: sign in with az login, or use the console.");
+        }
+        Caller caller = caller(request);
+        if (caller.admin()) {
+            return Optional.empty();
+        }
+        Optional<ArmResourceId> owner = names.owner(cloud(request), CloudSuffix.WEB, appName);
+        if (owner.isEmpty()) {
+            return Optional.of("No function app named '" + appName + "' exists in Azure Resource Manager: create it "
+                + "there first (Microsoft.Web/sites, kind functionapp).");
+        }
+        return access.allows(caller, owner.get().id(), action) ? Optional.empty()
+            : Optional.of("The caller's roles on " + owner.get().id() + " do not grant " + action + ".");
+    }
+
+    /** Whether access mode is on, so the data planes that ask this class check their callers. */
+    public boolean enabled() {
+        return access.enabled();
+    }
+
     // ── Shared ──────────────────────────────────────────────────────────────────
 
     private Caller caller(AzureRequest request) {

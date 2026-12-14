@@ -34,7 +34,9 @@ public class AccessModeProfile implements QuarkusTestProfile {
             Map.entry("floci-az.services.managed-identity.app-service-header-secret", "test-only-msi-secret"),
             Map.entry("floci-az.access.console.client-id", CONSOLE_CLIENT_ID),
             Map.entry("floci-az.access.console.client-secret", CONSOLE_CLIENT_SECRET),
-            Map.entry("floci-az.access.console.redirect-uri", CONSOLE_REDIRECT_URI));
+            Map.entry("floci-az.access.console.redirect-uri", CONSOLE_REDIRECT_URI),
+            // Invocations answer a stub rather than starting runtime containers.
+            Map.entry("floci-az.services.functions.mocked", "true"));
     }
 
     /** The organization's tenant, faked: sign-in in access mode always goes through it. */

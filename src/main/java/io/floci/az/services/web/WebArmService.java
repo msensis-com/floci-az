@@ -227,7 +227,32 @@ public class WebArmService implements ArmProviderService, StoreIndexSource, Glob
                 .matches("subscriptions/[^/]+/providers/microsoft\\.web/checknameavailability([?].*)?")) {
             return checkNameAvailability(req);
         }
+        if (path.toLowerCase(Locale.ROOT).matches("subscriptions/[^/?]+/providers/microsoft\\.web/georegions([?].*)?")) {
+            return "GET".equalsIgnoreCase(method) ? geoRegions(req, sub) : armNotFound(path);
+        }
         return armNotFound(path);
+    }
+
+    /**
+     * {@code ListGeoRegions}: the regions App Service plans can be placed in, which {@code az functionapp create
+     * --consumption-plan-location} checks its location against. Every region of the subscription's cloud is offered,
+     * whatever {@code sku} or {@code linuxWorkersEnabled} asks, since floci-az runs a plan of any tier anywhere.
+     */
+    private Response geoRegions(AzureRequest req, String sub) {
+        List<Map<String, Object>> regions = new ArrayList<>();
+        for (CloudProfile.Location location : cloud(req).locations()) {
+            Map<String, Object> properties = new LinkedHashMap<>();
+            properties.put("name", location.displayName());
+            properties.put("displayName", location.displayName());
+            properties.put("orgDomain", "PUBLIC;DYNAMIC;LINUX;ELASTICPREMIUM;FLEXCONSUMPTION");
+            Map<String, Object> region = new LinkedHashMap<>();
+            region.put("id", "/subscriptions/" + sub + "/providers/Microsoft.Web/geoRegions/" + location.displayName());
+            region.put("name", location.displayName());
+            region.put("type", "Microsoft.Web/geoRegions");
+            region.put("properties", properties);
+            regions.add(region);
+        }
+        return Response.ok(Map.of("value", regions)).build();
     }
 
     /**

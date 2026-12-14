@@ -4,6 +4,7 @@ import io.floci.az.config.EmulatorConfig;
 import io.floci.az.core.AzureRequest;
 import io.floci.az.core.AzureServiceHandler;
 import io.floci.az.core.ServiceRoutes;
+import io.floci.az.core.arm.ArmErrors;
 import io.floci.az.core.cloud.CloudCatalog;
 import io.floci.az.core.cloud.CloudProfile;
 import io.floci.az.core.cloud.CloudSuffix;
@@ -17,6 +18,7 @@ import org.jboss.logging.Logger;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * App Service's front end: a request to a site's {@code defaultHostName} ({@code {site}.azurewebsites.net}, or
@@ -41,6 +43,9 @@ public class WebSiteHostHandler implements AzureServiceHandler {
         .flatMap(cloud -> cloud.suffix(CloudSuffix.WEB).stream())
         .distinct()
         .toList();
+
+    private static final Pattern FUNCTION_APP_STACKS =
+        Pattern.compile("/providers/microsoft\\.web/functionappstacks/?", Pattern.CASE_INSENSITIVE);
 
     private final EmulatorConfig config;
     private final WebArmService sites;
@@ -72,7 +77,14 @@ public class WebSiteHostHandler implements AzureServiceHandler {
     public ServiceRoutes routes() {
         ServiceRoutes.Builder routes = ServiceRoutes.builder();
         HOST_SUFFIXES.forEach(suffix -> routes.host("." + suffix));
+        // The one tenant-level Microsoft.Web read floci-az serves; everything else of Microsoft.Web is the ARM lane's.
+        routes.provider("Microsoft.Web", WebSiteHostHandler::isFunctionAppStacksPath);
         return routes.build();
+    }
+
+    /** {@code /providers/Microsoft.Web/functionAppStacks}, tenant-rooted, as the provider route matches it. */
+    static boolean isFunctionAppStacksPath(String path) {
+        return FUNCTION_APP_STACKS.matcher(path).matches();
     }
 
     /**
@@ -81,6 +93,13 @@ public class WebSiteHostHandler implements AzureServiceHandler {
      */
     @Override
     public Response handle(AzureRequest request) {
+        if (getServiceType().equals(request.accountName()) && request.resourcePath() != null
+                && isFunctionAppStacksPath("/" + request.resourcePath())) {
+            if (!"GET".equalsIgnoreCase(request.method())) {
+                return ArmErrors.error(405, "MethodNotAllowed", "The functionAppStacks list is read-only.");
+            }
+            return Response.ok(FunctionAppStacks.list(request.queryParams().get("stackOsType"))).build();
+        }
         String siteName = request.accountName();
         if (siteName != null && siteName.toLowerCase(Locale.ROOT).endsWith(SCM_LABEL)) {
             String target = siteName.substring(0, siteName.length() - SCM_LABEL.length());

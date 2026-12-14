@@ -120,7 +120,8 @@ class RoutingTableAssemblyTest {
         Map.entry("/providers/Microsoft.EventHub/", "eventhub"),
         Map.entry("/providers/Microsoft.App/", "containerapps"),
         Map.entry("/providers/Microsoft.Resources/", "deployments"),
-        Map.entry("/providers/Microsoft.Resources/", "arm")
+        Map.entry("/providers/Microsoft.Resources/", "arm"),
+        Map.entry("/providers/Microsoft.Web/", "appservice")
     );
 
     private static Set<Map.Entry<String, String>> asEntries(List<SuffixRoute> routes) {
@@ -151,7 +152,7 @@ class RoutingTableAssemblyTest {
      * lowercased and uppercased spellings of its namespace exactly as it claims the declared one. The type
      * segment is a policy or a role type for Microsoft.Authorization (Policy and RBAC share the namespace) and
      * deployments or tags for Microsoft.Resources, whose guards
-     * claim only those.
+     * claim only those. Microsoft.Web claims the tenant-level functionAppStacks list only; its resources are the ARM lane's.
      */
     @Test
     void aProviderNamespaceInAnyCaseReachesTheSameHandler() {
@@ -163,13 +164,19 @@ class RoutingTableAssemblyTest {
                 case "Microsoft.Resources" -> "arm".equals(route.getValue()) ? "tags" : "deployments";
                 default -> "widgets";
             };
-            List<String> declared = armRouter.claimingServiceTypes(resourcePath(namespace, type));
+            List<String> declared = armRouter.claimingServiceTypes(probePath(namespace, type));
             assertTrue(declared.contains(route.getValue()), marker + " must claim its own spelling, got " + declared);
             for (String spelling : List.of(namespace.toLowerCase(Locale.ROOT), namespace.toUpperCase(Locale.ROOT))) {
-                assertEquals(declared, armRouter.claimingServiceTypes(resourcePath(spelling, type)),
+                assertEquals(declared, armRouter.claimingServiceTypes(probePath(spelling, type)),
                     "the " + spelling + " spelling of " + namespace + " must reach the same handler");
             }
         }
+    }
+
+    private static String probePath(String namespace, String type) {
+        return "microsoft.web".equalsIgnoreCase(namespace)
+            ? "/providers/" + namespace + "/functionAppStacks"
+            : resourcePath(namespace, type);
     }
 
     private static String resourcePath(String namespace, String type) {

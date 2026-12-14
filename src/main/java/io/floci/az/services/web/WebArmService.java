@@ -326,6 +326,8 @@ public class WebArmService implements ArmProviderService, StoreIndexSource, Glob
                 }
                 runtime.stop(id);
                 packages.delete(id);
+                // A Function App's functions run in the Functions service, under the site's name.
+                functionsHandler.removeApp(DEFAULT_FUNCTIONS_ACCOUNT, id.name());
                 yield Response.ok().build();
             }
             default       -> Response.status(405).build();

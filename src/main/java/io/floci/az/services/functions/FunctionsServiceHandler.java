@@ -247,19 +247,28 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
     }
 
     private Response deleteApp(AzureRequest request, String appName) {
+        removeApp(request.accountName(), appName);
+        return Response.noContent().build();
+    }
+
+    /**
+     * Removes a Function App with everything it runs: its warm containers, its functions and their code. ARM calls
+     * this when the site is deleted, on its own or with its resource group, as Azure removes a deleted app's
+     * functions with it. An app that does not exist is left alone.
+     */
+    public void removeApp(String accountName, String appName) {
         // Drain the shared app container pool before removing all functions.
-        warmPool.drain(request.accountName() + "/" + appName);
-        String fnPrefix = fnScanPrefix(request.accountName(), appName);
+        warmPool.drain(accountName + "/" + appName);
+        String fnPrefix = fnScanPrefix(accountName, appName);
         // Delete all function entries
         store.keys().stream()
                 .filter(k -> k.startsWith(fnPrefix))
                 .toList()
                 .forEach(store::delete);
         // Delete app entry
-        store.delete(appKey(request.accountName(), appName));
+        store.delete(appKey(accountName, appName));
         // Delete code
-        codeStore.deleteApp(request.accountName(), appName);
-        return Response.noContent().build();
+        codeStore.deleteApp(accountName, appName);
     }
 
     private synchronized Response deployFunction(AzureRequest request, String appName, String funcName) {

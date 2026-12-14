@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.empty;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -207,5 +208,20 @@ class WebSiteFunctionSyncTest {
         given().when().post(SITE + "/restart" + API).then().statusCode(200);
 
         verify(functions).restartApp("devstoreaccount1", "syncsite");
+    }
+
+    @Test
+    void deletingTheSiteRemovesItsFunctionAppAndFunctions() {
+        int created = putSite(PYTHON);
+        assertTrue(created == 200 || created == 201, "site PUT answered " + created);
+        given().contentType("application/json").body("{\"handler\":\"index.handler\"}")
+            .when().put("/devstoreaccount1-functions/admin/apps/syncsite/functions/hello").then().statusCode(201);
+
+        given().when().delete(SITE + API).then().statusCode(200);
+
+        verify(functions).removeApp("devstoreaccount1", "syncsite");
+        given().when().get("/devstoreaccount1-functions/admin/apps/syncsite").then().statusCode(404);
+        given().when().get("/devstoreaccount1-functions/admin/apps/syncsite/functions").then()
+            .body("value", empty());
     }
 }

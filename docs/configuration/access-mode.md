@@ -78,6 +78,8 @@ Other settings, under `floci-az.access`:
 |---|---|---|
 | `personal-subscriptions` | `true` | Each person owns a subscription, created on first use, named `Personal (<upn>)`. Its id is derived from their object id. |
 | `teams[n].subscription-id`, `teams[n].group-id` | none | The members of the group own the subscription. List the subscription under `floci-az.subscriptions` too. |
+| `teams[n].prefix` | none | What the team's globally named resources start with, under `naming-policy`: lowercase letters and digits. |
+| `naming-policy` | `false` | Globally named resources must start with their subscription's prefix. See [Naming policy](#naming-policy). |
 | `session-lifetime` | `P1D` | A sign-in lasts this long. Refreshing does not extend it, so someone who leaves the organization loses access within it. |
 | `public-clients` | Azure CLI, Azure PowerShell, VS Code, Visual Studio | Public clients that may sign people in through a loopback redirect without an app registration in floci-az. |
 | `internal-networks` | private ranges | Networks whose callers may use the managed identity endpoints. |
@@ -93,6 +95,7 @@ floci-az:
     teams:
       - subscription-id: 2f1d0c3e-0000-4000-8000-000000000001
         group-id: <object id of the Payments group>
+        prefix: payments
 ```
 
 ## 3. Deploy
@@ -197,6 +200,34 @@ connection string or keys from `listKeys`.
   Only admins change group members.
 - **Admins** (members of `access.admin-group`) may do anything, use `/_floci/*` and `/_admin/*`, reset state and
   open the console.
+
+## Naming policy
+
+Some resource names are unique across the whole instance, as in Azure, because they become hostnames: sites and
+function apps, storage accounts, key vaults, registries, Cosmos DB accounts, Service Bus and Event Hubs
+namespaces, Search services. On a shared instance, one person's `api` keeps everyone else from having one.
+
+With `access.naming-policy` on, such a name must start with its subscription's prefix:
+
+| Subscription | Prefix |
+|---|---|
+| A person's own | their mail alias in lowercase letters and digits: `j.doe@example.com` gives `jdoe`, so `jdoe-api` or `jdoestore` |
+| A team's | its `teams[n].prefix`, or none |
+| The admins' default, or any without a prefix | none: not covered |
+
+A name that starts with another subscription's longer prefix is refused too, so the owner of `jo` cannot take the
+names of `jordan`. Two subscriptions never share a prefix: a second `jdoe` gets `jdoe2`. A prefix is at most 12
+characters, which leaves a storage account (24 at most) room for a name.
+
+It is a plain Azure Policy deny, `floci-az-naming`, assigned at the tenant root management group, so only admins
+can change or remove it, and the owner of a subscription cannot exempt it. It is enforced on every create and
+update, as Azure Policy is: a resource created before the policy, with a name that does not fit, keeps running but
+is refused any change until it is recreated under a fitting name. A refused request answers `403
+RequestDisallowedByPolicy`, with a message saying what the name must start with. Resource groups and resources
+whose names are unique within their resource group are not covered.
+
+floci-az keeps the assignment's `prefixes` parameter current: at startup, and whenever a person's first request
+creates their subscription.
 
 ## What access mode serves
 

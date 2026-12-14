@@ -456,6 +456,9 @@ floci-az:
     # teams:                        # each group's members own its subscription (list it under floci-az.subscriptions)
     #   - subscription-id: <id>
     #     group-id: <Entra group object id>
+    #     prefix: <letters and digits> # what the team's globally named resources start with (naming-policy)
+    naming-policy: false            # FLOCI_AZ_ACCESS_NAMING_POLICY: globally named resources must start with their
+                                    # subscription's prefix (the owner's mail alias, or the team's prefix)
   auth:
     # Not enforced yet: every value behaves like dev. Storage account key signatures are
     # checked through parity-overrides.strict-storage-keys; every SAS the Blob service

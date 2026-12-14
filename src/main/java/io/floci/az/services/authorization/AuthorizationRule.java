@@ -18,6 +18,7 @@ import org.jboss.logging.Logger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -43,6 +44,9 @@ public class AuthorizationRule implements ArmRequestRule {
     private static final Set<String> READS = Set.of("GET", "HEAD");
     private static final String RESOURCE_GRAPH = "microsoft.resourcegraph";
 
+    private static final String EXEMPT = "Microsoft.Authorization/policyAssignments/exempt/action";
+    private static final String ASSIGNMENTS = "/providers/microsoft.authorization/policyassignments/";
+
     private final AccessEvaluator evaluator;
     private final TokenValidator validator;
     private final AzureDirectory directory;
@@ -52,6 +56,11 @@ public class AuthorizationRule implements ArmRequestRule {
         this.evaluator = evaluator;
         this.validator = validator;
         this.directory = directory;
+    }
+
+    @Override
+    public boolean readsBody() {
+        return true;
     }
 
     @Override
@@ -87,7 +96,30 @@ public class AuthorizationRule implements ArmRequestRule {
                 : refuse(caller, "Microsoft.Resources/subscriptions/read", id.id());
         }
         String action = action(id, method);
-        return evaluator.allows(caller, id.id(), action) ? ArmVerdict.proceed() : refuse(caller, action, id.id());
+        if (!evaluator.allows(caller, id.id(), action)) {
+            return refuse(caller, action, id.id());
+        }
+        String exempted = exemptedAssignmentScope(call);
+        if (exempted != null && !evaluator.allows(caller, exempted, EXEMPT)) {
+            // As in Azure: an exemption needs the exempt action where the assignment is, so the owner of a
+            // subscription cannot exempt it from a policy assigned above it.
+            return refuse(caller, EXEMPT, exempted);
+        }
+        return ArmVerdict.proceed();
+    }
+
+    /** The scope of the assignment a policy exemption PUT names, or null for any other request. */
+    private static String exemptedAssignmentScope(ArmCall call) {
+        ArmResourceId id = call.id();
+        if (!"PUT".equals(call.method()) || id.providerNamespace() == null || call.body() == null
+                || !"microsoft.authorization".equals(id.providerNamespace().toLowerCase(Locale.ROOT))
+                || id.types().isEmpty() || !"policyexemptions".equals(id.types().getLast().toLowerCase(Locale.ROOT))
+                || !(call.body().json().get("properties") instanceof Map<?, ?> properties)
+                || !(properties.get("policyAssignmentId") instanceof String assignmentId)) {
+            return null;
+        }
+        int at = assignmentId.toLowerCase(Locale.ROOT).lastIndexOf(ASSIGNMENTS);
+        return at < 0 ? null : assignmentId.substring(0, at);
     }
 
     private ArmVerdict tenantLevel(Caller caller, ArmResourceId id, String method) {

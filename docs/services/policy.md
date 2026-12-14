@@ -388,7 +388,8 @@ floci-az:
   details are not checked. Assignment parameters are not validated against the definition's
   parameter schema.
 - **Exemption scope is not validated** against the assignment's scope (`assignmentScopeValidation` is
-  stored and echoed only).
+  stored and echoed only). In access mode, creating an exemption needs
+  `Microsoft.Authorization/policyAssignments/exempt/action` at the assignment's scope, as in Azure.
 - **Identity based exemptions read the token, not the directory.** `groupPrincipalId` matches the
   groups the token's `groups` claim lists; memberships held only in the emulator's Entra directory are
   not looked up. A compliance scan has no caller, so `triggerEvaluation` does not apply such an

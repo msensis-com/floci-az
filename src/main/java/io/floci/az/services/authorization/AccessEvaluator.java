@@ -43,12 +43,13 @@ public class AccessEvaluator {
     private final RoleAssignmentStore assignments;
     private final DirectoryReader directory;
     private final AzureDirectory azureDirectory;
+    private final NamingPolicy naming;
     private final AccessGate gate;
     private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
 
     @Inject
     public AccessEvaluator(EmulatorConfig config, RoleAssignmentStore assignments, DirectoryReader directory,
-                           AzureDirectory azureDirectory, AccessGate gate) {
+                           AzureDirectory azureDirectory, AccessGate gate, NamingPolicy naming) {
         this.enabled = config.access().enabled();
         this.personalSubscriptions = config.access().personalSubscriptions();
         Map<String, String> teams = new ConcurrentHashMap<>();
@@ -60,6 +61,7 @@ public class AccessEvaluator {
         this.directory = directory;
         this.azureDirectory = azureDirectory;
         this.gate = gate;
+        this.naming = naming;
     }
 
     public boolean enabled() {
@@ -101,6 +103,7 @@ public class AccessEvaluator {
         if (azureDirectory.subscription(id).isEmpty()) {
             azureDirectory.registerOnFirstUse(id, azureDirectory.defaultTenantId(),
                 "Personal (" + (caller.displayName() == null ? caller.objectId() : caller.displayName()) + ")");
+            naming.personalSubscriptionCreated();
         }
     }
 

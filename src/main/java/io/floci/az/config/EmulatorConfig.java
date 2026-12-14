@@ -1164,6 +1164,16 @@ public interface EmulatorConfig {
         boolean personalSubscriptions();
 
         /**
+         * Whether globally named resources (sites, storage accounts, key vaults, registries, ...) must carry their
+         * subscription's prefix: an Azure Policy deny, assigned at the tenant root management group, that admins alone
+         * can change. A personal subscription's prefix is its owner's mail alias in letters and digits
+         * ({@code j.doe@example.com} gives {@code jdoe}); a team's is its {@code prefix}. A subscription with
+         * no prefix, such as the admins' default one, is not covered.
+         */
+        @WithDefault("false")
+        boolean namingPolicy();
+
+        /**
          * How long a sign-in lasts: the refresh token it yields stops working this long after the person signed in at
          * the organization's tenant, however often it is used, so someone who leaves the organization loses access
          * within it. Access tokens still live {@code entra.token-lifetime-seconds} each.
@@ -1198,6 +1208,12 @@ public interface EmulatorConfig {
 
         /** The object id of the group in the organization's tenant. */
         String groupId();
+
+        /**
+         * The prefix the team's globally named resources carry when {@code access.naming-policy} is on: lowercase
+         * letters and digits. A team without one is not covered.
+         */
+        Optional<String> prefix();
     }
 
     /**

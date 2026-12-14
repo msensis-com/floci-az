@@ -97,7 +97,9 @@ public class GraphServiceHandler implements AzureServiceHandler {
 
     @Override
     public Set<String> tokenAudiences(String serviceType) {
-        return Set.of("https://graph.microsoft.com", GRAPH_APP_ID);
+        // The emulator's own base URL too: /metadata/endpoints names it as the cloud's Graph resource, so az ad, signed
+        // in to a cloud registered from that document, asks for tokens issued for it.
+        return Set.of("https://graph.microsoft.com", GRAPH_APP_ID, config.effectiveBaseUrl());
     }
 
     /**

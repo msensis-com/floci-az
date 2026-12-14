@@ -81,6 +81,13 @@ class AccessModeGraphTest {
     }
 
     @Test
+    void graphTakesATokenForTheGraphResourceTheCloudMetadataNames() {
+        // /metadata/endpoints names the emulator's base URL as microsoftGraphResourceId, which az ad asks a token for.
+        String token = AccessSignIn.token(OWNER, "o@example.com", List.of(), "http://localhost:4577//.default");
+        given().header("Authorization", "Bearer " + token).when().get("/v1.0/applications").then().statusCode(200);
+    }
+
+    @Test
     void graphTakesOnlyItsOwnTokens() {
         given().header("Authorization", "Bearer " + AccessSignIn.armToken(OWNER, "o@example.com", List.of()))
             .when().get("/v1.0/applications").then().statusCode(401);

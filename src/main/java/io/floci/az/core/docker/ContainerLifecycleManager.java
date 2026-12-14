@@ -587,6 +587,29 @@ public class ContainerLifecycleManager {
         return removed;
     }
 
+    /**
+     * Removes the containers {@code ownerId} owns, by name prefix, labels and owner label: for a service that keeps
+     * its containers in memory and so has none of them in use when it starts, while every container it started
+     * before a restart still runs.
+     *
+     * @return the number of containers successfully removed
+     */
+    public int removeContainersOwnedBy(String namePrefix, Map<String, String> requiredLabels, String ownerLabel,
+                                       String ownerId) {
+        List<Container> containers = dockerClient.listContainersCmd().withShowAll(true).exec();
+        int removed = 0;
+        for (Container container : containers) {
+            Map<String, String> labels = container.getLabels();
+            if (hasNamePrefix(container, namePrefix)
+                    && hasRequiredLabels(container, requiredLabels)
+                    && labels != null && ownerId.equals(labels.get(ownerLabel))
+                    && tryRemoveIfExists(container.getId())) {
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     private static boolean hasNamePrefix(Container container, String namePrefix) {
         String[] names = container.getNames();
         if (names == null) {

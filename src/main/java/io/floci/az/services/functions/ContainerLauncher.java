@@ -10,9 +10,12 @@ import io.floci.az.core.docker.ContainerLifecycleManager.ContainerInfo;
 import io.floci.az.core.docker.ContainerLifecycleManager.EndpointInfo;
 import io.floci.az.core.docker.ContainerSpec;
 import io.floci.az.core.docker.ContainerStorageHelper;
+import io.floci.az.core.docker.CurrentContainerNetworkResolver;
 import io.floci.az.core.docker.DockerHostResolver;
 import io.floci.az.services.functions.FunctionModels.FunctionDefinition;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -33,8 +36,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -57,12 +62,15 @@ public class ContainerLauncher {
 
     private static final String WWWROOT = "/home/site/wwwroot";
     private static final int FUNCTIONS_PORT = 80;
+    /** The floci-az container that started a Functions container, so a later floci-az can tell it is not its own. */
+    static final String OWNER_LABEL = "floci_owner_container";
 
     private final DockerClient dockerClient;
     private final ContainerBuilder containerBuilder;
     private final ContainerLifecycleManager lifecycleManager;
     private final DockerHostResolver hostResolver;
     private final ContainerDetector containerDetector;
+    private final CurrentContainerNetworkResolver currentContainer;
     private final EmulatorConfig config;
     private final HttpClient httpClient;
     private volatile String cachedNetworkMode;
@@ -73,12 +81,14 @@ public class ContainerLauncher {
                              ContainerLifecycleManager lifecycleManager,
                              DockerHostResolver hostResolver,
                              ContainerDetector containerDetector,
+                             CurrentContainerNetworkResolver currentContainer,
                              EmulatorConfig config) {
         this.dockerClient    = dockerClient;
         this.containerBuilder = containerBuilder;
         this.lifecycleManager = lifecycleManager;
         this.hostResolver    = hostResolver;
         this.containerDetector = containerDetector;
+        this.currentContainer = currentContainer;
         this.config          = config;
         this.httpClient      = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(2))
@@ -105,8 +115,7 @@ public class ContainerLauncher {
 
         ContainerBuilder.Builder builder = containerBuilder.newContainer(image)
                 .withName(containerName)
-                .withLabels(ContainerStorageHelper.resourceIdentityLabels(
-                        "functions", primary.appName(), null, null, null))
+                .withLabels(labels(primary.appName()))
                 .withDynamicPort(FUNCTIONS_PORT)
                 .withEnv(env)
                 .withHostDockerInternalOnLinux()
@@ -158,6 +167,42 @@ public class ContainerLauncher {
         LOG.infov("Stopping container {0}", handle.containerId().substring(0, 12));
         handle.setState(ContainerHandle.State.STOPPED);
         lifecycleManager.stopAndRemove(handle.containerId(), null);
+    }
+
+    /**
+     * The labels of a Functions container of {@code appName}: its identity, and the floci-az container that owns it
+     * when floci-az runs in one.
+     */
+    Map<String, String> labels(String appName) {
+        Map<String, String> labels = new LinkedHashMap<>(
+                ContainerStorageHelper.resourceIdentityLabels("functions", appName, null, null, null));
+        currentContainer.resolveContainerId().ifPresent(owner -> labels.put(OWNER_LABEL, owner));
+        return labels;
+    }
+
+    /**
+     * Removes the Functions containers no running floci-az uses: those whose owner is gone, and those this floci-az
+     * started before it restarted, since its warm pool starts empty. Each app starts a new container on its next
+     * invocation. A container from before owners were recorded carries no owner and is left alone.
+     */
+    void onStart(@Observes StartupEvent event) {
+        if (!config.services().functions().enabled() || config.services().functions().mocked()) {
+            return;
+        }
+        try {
+            Map<String, String> service = Map.of(ContainerStorageHelper.SERVICE_LABEL, "functions");
+            String prefix = ContainerStorageHelper.dockerName(config, "fn-");
+            int removed = lifecycleManager.removeOrphanedContainers(prefix, service, OWNER_LABEL);
+            Optional<String> self = currentContainer.resolveContainerId();
+            if (self.isPresent()) {
+                removed += lifecycleManager.removeContainersOwnedBy(prefix, service, OWNER_LABEL, self.get());
+            }
+            if (removed > 0) {
+                LOG.infov("Removed {0} Functions container(s) left by an earlier run", removed);
+            }
+        } catch (RuntimeException e) {
+            LOG.warnv("Could not look for Functions containers left by an earlier run: {0}", e.getMessage());
+        }
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────

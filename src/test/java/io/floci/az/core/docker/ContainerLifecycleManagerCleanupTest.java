@@ -76,6 +76,29 @@ class ContainerLifecycleManagerCleanupTest {
     }
 
     @Test
+    void removesOnlyTheMatchingContainersTheGivenOwnerStarted() {
+        DockerClient dockerClient = mock(DockerClient.class);
+        ListContainersCmd listCmd = mock(ListContainersCmd.class, RETURNS_SELF);
+        when(dockerClient.listContainersCmd()).thenReturn(listCmd);
+        Container mine = container("mine", new String[]{"/floci-az-fn-app-1"}, ownedLabels(null, "me"));
+        Container others = container("others", new String[]{"/floci-az-fn-app-2"}, ownedLabels(null, "someone"));
+        Container ownerless = container("ownerless", new String[]{"/floci-az-fn-app-3"}, emulatorLabels(null));
+        Container otherService = container("other-service", new String[]{"/floci-az-sql-1"}, ownedLabels(null, "me"));
+        when(listCmd.exec()).thenReturn(List.of(mine, others, ownerless, otherService));
+        RemoveContainerCmd removeCmd = mock(RemoveContainerCmd.class, RETURNS_SELF);
+        when(dockerClient.removeContainerCmd("mine")).thenReturn(removeCmd);
+
+        int removed = manager(dockerClient).removeContainersOwnedBy(
+                "floci-az-fn-", emulatorLabels(null), "floci_owner_container", "me");
+
+        assertEquals(1, removed);
+        verify(removeCmd).exec();
+        verify(dockerClient, never()).removeContainerCmd("others");
+        verify(dockerClient, never()).removeContainerCmd("ownerless");
+        verify(dockerClient, never()).removeContainerCmd("other-service");
+    }
+
+    @Test
     void stopAndRemoveDeletesTheContainersAnonymousVolumes() {
         DockerClient dockerClient = mock(DockerClient.class);
         StopContainerCmd stopCmd = mock(StopContainerCmd.class, RETURNS_SELF);

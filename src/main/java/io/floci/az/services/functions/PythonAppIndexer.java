@@ -65,13 +65,15 @@ public class PythonAppIndexer {
 
     private final ContainerBuilder containerBuilder;
     private final ContainerLifecycleManager lifecycleManager;
+    private final ContainerLauncher launcher;
     private final EmulatorConfig config;
 
     @Inject
     public PythonAppIndexer(ContainerBuilder containerBuilder, ContainerLifecycleManager lifecycleManager,
-                            EmulatorConfig config) {
+                            ContainerLauncher launcher, EmulatorConfig config) {
         this.containerBuilder = containerBuilder;
         this.lifecycleManager = lifecycleManager;
+        this.launcher = launcher;
         this.config = config;
     }
 
@@ -87,7 +89,7 @@ public class PythonAppIndexer {
         ContainerSpec spec = containerBuilder.newContainer(image)
                 .withName(ContainerStorageHelper.dockerName(config,
                         "fn-index-" + appName + "-" + UUID.randomUUID().toString().substring(0, 8)))
-                .withLabels(ContainerStorageHelper.resourceIdentityLabels("functions", appName, null, null, null))
+                .withLabels(launcher.labels(appName))
                 .withNetworkMode("none")
                 .withEntrypoint(List.of("python", SCRIPT_PATH))
                 .withCmd(List.of())

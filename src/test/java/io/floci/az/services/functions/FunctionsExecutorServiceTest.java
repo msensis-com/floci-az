@@ -59,7 +59,7 @@ class FunctionsExecutorServiceTest {
         try {
             FunctionDefinition definition = new FunctionDefinition(
                     "app", "hello", "account", "python", "Python|3.12", "function_app.hello",
-                    10, null, "/tmp/functions/hello", Instant.now(), true, routePrefix, functionRoute);
+                    10, null, "/tmp/functions/hello", Instant.now(), true, routePrefix, functionRoute, null);
             WarmPool pool = mock(WarmPool.class);
             ContainerHandle handle = new ContainerHandle(
                     "container", definition.appKey(), "127.0.0.1", server.getAddress().getPort());

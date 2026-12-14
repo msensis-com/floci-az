@@ -131,7 +131,25 @@ function_app.py
 ```
 The package's `host.json` is preserved. Its `extensions.http.routePrefix`
 controls the internal worker route; when omitted, the default is `/api`.
-The emulator's public invocation URL remains `/api/{appName}/{funcName}`.
+
+Upload a Python v2 package once, under any function name: floci-az registers
+every HTTP function the app declares, the way the Functions host indexes it. To
+learn them it imports `function_app.py` with the real `azure-functions` library,
+in the app's own runtime image with networking off, so blueprints,
+`@app.function_name`, the app's `http_auth_level` and a route's own `auth_level`
+all resolve as they do in Azure. Each function answers at
+`/api/{appName}/{function name}`, forwarded to its decorator's route. Uploading
+the package again replaces the functions of the earlier upload.
+
+| Deploy outcome | Status |
+|---|---|
+| The app's functions are registered | `201`, describing the function named in the URL if the app has one, otherwise its first |
+| `function_app.py` fails to import, or declares no HTTP function | `400 InvalidFunctionApp`, with Python's error |
+| The runtime image could not be run | `503 ServiceUnavailable` |
+| The app already holds v1 function directories | `409 IncompatibleFunctionLayout` |
+
+In mocked mode, where no runtime runs, a package that cannot be read is
+registered as one function under the name it was uploaded as.
 
 ### Invocation
 

@@ -1,6 +1,8 @@
 package io.floci.az.services.functions;
 
+import io.floci.az.services.functions.PythonAppIndexer.IndexedFunction;
 import io.floci.az.testing.NoDockerProfile;
+import io.quarkus.test.InjectMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import org.junit.jupiter.api.DisplayName;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
@@ -16,6 +19,9 @@ import java.util.zip.ZipOutputStream;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests for {@link FunctionsServiceHandler} in {@code mocked=true} mode: the management plane
@@ -29,6 +35,9 @@ import static org.hamcrest.Matchers.*;
 class FunctionsServiceHandlerMockedTest {
 
     private static final String FN = "/devstoreaccount1-functions";
+
+    @InjectMock
+    PythonAppIndexer indexer;
 
     @Test
     @DisplayName("deploy + list work, and invocation returns a synthetic 200 stub")
@@ -100,35 +109,88 @@ class FunctionsServiceHandlerMockedTest {
     }
 
     @Test
-    @DisplayName("incompatible root and v1 layouts are rejected in one app")
-    void incompatibleLayoutsAreRejected() throws Exception {
-        String app = "layout-" + UUID.randomUUID().toString().substring(0, 8);
+    @DisplayName("a Python v2 upload registers every HTTP function the app declares, and replaces the last upload's")
+    void aPythonV2UploadRegistersTheAppsFunctions() throws Exception {
+        String app = pythonApp();
+        when(indexer.index(eq(app), any(), any(), any())).thenReturn(List.of(
+                http("hello", "hello", "anonymous"), http("goodbye", "bye", "function"),
+                new IndexedFunction("nightly", "timerTrigger", null, null, null)));
 
+        given().contentType("application/json").body(deployBody("index.handler", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/function_app")
+            .then().statusCode(201).body("name", equalTo("hello"));
+        given().when().get(FN + "/admin/apps/" + app + "/functions")
+            .then().statusCode(200).body("value.name", containsInAnyOrder("hello", "goodbye"));
+
+        when(indexer.index(eq(app), any(), any(), any())).thenReturn(List.of(http("goodbye", "bye", "function")));
+        given().contentType("application/json").body(deployBody("index.handler", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/package")
+            .then().statusCode(201).body("name", equalTo("goodbye"));
+        given().when().get(FN + "/admin/apps/" + app + "/functions")
+            .then().statusCode(200).body("value.name", contains("goodbye"));
+    }
+
+    @Test
+    @DisplayName("a Python v2 app whose code fails to load is refused with Python's error")
+    void aPythonV2AppThatFailsToLoadIsRefused() throws Exception {
+        String app = pythonApp();
+        when(indexer.index(eq(app), any(), any(), any())).thenThrow(
+                new PythonAppIndexer.AppCodeException("ModuleNotFoundError: No module named 'requests'"));
+
+        given().contentType("application/json").body(deployBody("index.handler", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/function_app")
+            .then().statusCode(400)
+            .body("Code", equalTo("InvalidFunctionApp"))
+            .body("Message", containsString("No module named 'requests'"));
+    }
+
+    @Test
+    @DisplayName("without a runtime to ask, mocked Functions register a Python v2 upload under its own name")
+    void mockedFunctionsRegisterAnUnreadableAppAsUploaded() throws Exception {
+        String app = pythonApp();
+        when(indexer.index(eq(app), any(), any(), any())).thenThrow(new IllegalStateException("no Docker"));
+
+        given().contentType("application/json").body(deployBody("function_app.hello", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/hello")
+            .then().statusCode(201).body("name", equalTo("hello"));
+    }
+
+    @Test
+    @DisplayName("Python v2 and v1 layouts are not mixed in one app")
+    void pythonV2AndV1LayoutsAreNotMixed() throws Exception {
+        String app = pythonApp();
+        when(indexer.index(eq(app), any(), any(), any())).thenReturn(List.of(http("hello", "hello", "function")));
+        given().contentType("application/json").body(deployBody("index.handler", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/function_app")
+            .then().statusCode(201);
+
+        given().contentType("application/json").body(deployBody("index.handler", v1LayoutZip()))
+            .when().put(FN + "/admin/apps/" + app + "/functions/legacy")
+            .then().statusCode(409)
+            .body("Code", equalTo("IncompatibleFunctionLayout"));
+
+        String legacyApp = pythonApp();
+        given().contentType("application/json").body(deployBody("index.handler", v1LayoutZip()))
+            .when().put(FN + "/admin/apps/" + legacyApp + "/functions/legacy")
+            .then().statusCode(201);
+        given().contentType("application/json").body(deployBody("index.handler", rootLayoutZip()))
+            .when().put(FN + "/admin/apps/" + legacyApp + "/functions/function_app")
+            .then().statusCode(409)
+            .body("Code", equalTo("IncompatibleFunctionLayout"));
+    }
+
+    private static String pythonApp() {
+        String app = "layout-" + UUID.randomUUID().toString().substring(0, 8);
         given()
             .contentType("application/json")
             .body("{\"runtime\":\"python\",\"linuxFxVersion\":\"Python|3.12\"}")
             .when().put(FN + "/admin/apps/" + app)
             .then().statusCode(201);
+        return app;
+    }
 
-        given()
-            .contentType("application/json")
-            .body(deployBody("function_app.hello", rootLayoutZip()))
-            .when().put(FN + "/admin/apps/" + app + "/functions/hello")
-            .then().statusCode(201);
-
-        given()
-            .contentType("application/json")
-            .body(deployBody("function_app.goodbye", rootLayoutZip()))
-            .when().put(FN + "/admin/apps/" + app + "/functions/goodbye")
-            .then().statusCode(409)
-            .body("Code", equalTo("IncompatibleFunctionLayout"));
-
-        given()
-            .contentType("application/json")
-            .body(deployBody("index.handler", v1LayoutZip()))
-            .when().put(FN + "/admin/apps/" + app + "/functions/legacy")
-            .then().statusCode(409)
-            .body("Code", equalTo("IncompatibleFunctionLayout"));
+    private static IndexedFunction http(String name, String route, String authLevel) {
+        return new IndexedFunction(name, "httpTrigger", route, null, authLevel);
     }
 
     private static String deployBody(String handler, String zipBase64) {

@@ -73,48 +73,41 @@ class FunctionCodeStoreTest {
     }
 
     @Test
-    void detectsDecoratedRouteAndNormalizesLegacyDefinition() throws Exception {
+    void normalizingALegacyDefinitionMarksItsPackageRootLayout() throws Exception {
         Path basePath = Files.createTempDirectory("function-store-");
         try {
             FunctionCodeStore store = newStore(basePath);
             Path stored = store.storeCode("account", "app", "hello", decoratedPythonV2Zip());
             FunctionModels.FunctionDefinition legacy = new FunctionModels.FunctionDefinition(
                     "app", "hello", "account", "python", "Python|3.12", "function_app.greet",
-                    60, null, stored.toString(), Instant.now(), false, null, null);
+                    60, null, stored.toString(), Instant.now(), false, null, null, null);
 
             FunctionModels.FunctionDefinition normalized = store.normalize(legacy);
 
             assertTrue(normalized.packageRootLayout());
             assertEquals("", normalized.routePrefix());
-            assertEquals("welcome", normalized.functionRoute());
+            assertEquals("hello", normalized.effectiveFunctionRoute());
         } finally {
             deleteRecursively(basePath);
         }
     }
 
     @Test
-    void detectsPositionalDecoratedRoute() throws Exception {
+    void deletingCodeByPathStaysInsideTheStore() throws Exception {
         Path basePath = Files.createTempDirectory("function-store-");
+        Path outside = Files.createTempDirectory("function-outside-");
         try {
             FunctionCodeStore store = newStore(basePath);
-            Path stored = store.storeCode("account", "app", "hello", positionalRouteZip());
+            Path stored = store.storeCode("account", "app", "hello", decoratedPythonV2Zip());
 
-            assertEquals("welcome", store.functionRoute(stored, "function_app.greet"));
+            store.deleteCodeAt(outside);
+            store.deleteCodeAt(stored);
+
+            assertTrue(Files.exists(outside));
+            assertFalse(Files.exists(stored));
         } finally {
             deleteRecursively(basePath);
-        }
-    }
-
-    @Test
-    void namedRouteWinsOverQuotedDecoratorArguments() throws Exception {
-        Path basePath = Files.createTempDirectory("function-store-");
-        try {
-            FunctionCodeStore store = newStore(basePath);
-            Path stored = store.storeCode("account", "app", "hello", namedRouteWithMethodsZip());
-
-            assertEquals("welcome", store.functionRoute(stored, "function_app.greet"));
-        } finally {
-            deleteRecursively(basePath);
+            deleteRecursively(outside);
         }
     }
 
@@ -145,33 +138,7 @@ class FunctionCodeStoreTest {
         return bytes.toByteArray();
     }
 
-    private static byte[] positionalRouteZip() throws Exception {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            addEntry(zip, "function_app.py", """
-                    import azure.functions as func
-                    app = func.FunctionApp()
-                    @app.route("welcome")
-                    def greet(req: func.HttpRequest) -> func.HttpResponse:
-                        return func.HttpResponse("ok")
-                    """);
-        }
-        return bytes.toByteArray();
-    }
 
-    private static byte[] namedRouteWithMethodsZip() throws Exception {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            addEntry(zip, "function_app.py", """
-                    import azure.functions as func
-                    app = func.FunctionApp()
-                    @app.route(methods=["GET"], route="welcome")
-                    def greet(req: func.HttpRequest) -> func.HttpResponse:
-                        return func.HttpResponse("ok")
-                    """);
-        }
-        return bytes.toByteArray();
-    }
 
     private static void addEntry(ZipOutputStream zip, String name, String content) throws Exception {
         zip.putNextEntry(new ZipEntry(name));

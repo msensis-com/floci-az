@@ -15,8 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -28,13 +26,6 @@ public class FunctionCodeStore {
 
     private static final Logger LOG = Logger.getLogger(FunctionCodeStore.class);
     private static final ObjectMapper MAPPER = JacksonConfig.jsonMapper();
-    private static final Pattern ROUTE_DECORATOR = Pattern.compile(
-            "@app\\.route\\s*\\((.*?)\\)\\s*(?:\\r?\\n\\s*@[^\\r\\n]+)*\\s*def\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(",
-            Pattern.DOTALL);
-        private static final Pattern NAMED_ROUTE = Pattern.compile(
-            "\\broute\\s*=\\s*[\\\"']([^\\\"']*)[\\\"']");
-        private static final Pattern POSITIONAL_ROUTE = Pattern.compile(
-            "^\\s*[\\\"']([^\\\"']*)[\\\"']");
 
     private final EmulatorConfig config;
     private final FunctionZipExtractor extractor;
@@ -75,28 +66,6 @@ public class FunctionCodeStore {
         return routePrefix != null && routePrefix.isString() ? routePrefix.asString() : null;
     }
 
-    public String functionRoute(Path codePath, String handler) throws IOException {
-        if (!isPackageRootLayout(codePath) || handler == null || handler.isBlank()) {
-            return null;
-        }
-        String methodName = handler.substring(handler.lastIndexOf('.') + 1);
-        String source = Files.readString(codePath.resolve("function_app.py"), StandardCharsets.UTF_8);
-        Matcher decorator = ROUTE_DECORATOR.matcher(source);
-        while (decorator.find()) {
-            if (!methodName.equals(decorator.group(2))) {
-                continue;
-            }
-            String arguments = decorator.group(1);
-            Matcher namedRoute = NAMED_ROUTE.matcher(arguments);
-            if (namedRoute.find()) {
-                return namedRoute.group(1);
-            }
-            Matcher positionalRoute = POSITIONAL_ROUTE.matcher(arguments);
-            return positionalRoute.find() ? positionalRoute.group(1) : methodName;
-        }
-        return null;
-    }
-
     public FunctionDefinition normalize(FunctionDefinition definition) throws IOException {
         if (definition.codeLocalPath() == null) {
             return definition;
@@ -107,17 +76,28 @@ public class FunctionCodeStore {
         }
         String prefix = definition.routePrefix() == null
                 ? routePrefix(codePath) : definition.routePrefix();
-        String route = definition.functionRoute() == null
-                ? functionRoute(codePath, definition.handler()) : definition.functionRoute();
-        if (definition.packageRootLayout() && Objects.equals(prefix, definition.routePrefix())
-                && Objects.equals(route, definition.functionRoute())) {
+        if (definition.packageRootLayout() && Objects.equals(prefix, definition.routePrefix())) {
             return definition;
         }
         return new FunctionDefinition(
                 definition.appName(), definition.funcName(), definition.accountName(),
                 definition.runtime(), definition.linuxFxVersion(), definition.handler(),
                 definition.timeoutSeconds(), definition.environment(), definition.codeLocalPath(),
-                definition.createdAt(), true, prefix, route);
+                definition.createdAt(), true, prefix, definition.functionRoute(), definition.authLevel());
+    }
+
+    /** Deletes a stored package by its path, as long as it lies under the code store. */
+    public void deleteCodeAt(Path codePath) {
+        Path normalized = codePath.toAbsolutePath().normalize();
+        if (!normalized.startsWith(basePath().toAbsolutePath().normalize())) {
+            LOG.warnv("Not deleting {0}: it is outside the function code store", codePath);
+            return;
+        }
+        try {
+            deleteDir(normalized);
+        } catch (IOException e) {
+            LOG.warnv("Failed to delete code at {0}: {1}", codePath, e.getMessage());
+        }
     }
 
     public void deleteCode(String account, String appName, String funcName) {

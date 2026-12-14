@@ -1,8 +1,10 @@
 package io.floci.az.services.functions;
 
 import io.floci.az.services.authorization.AccessEvaluator;
+import io.floci.az.services.functions.PythonAppIndexer.IndexedFunction;
 import io.floci.az.testing.AccessModeProfile;
 import io.floci.az.testing.AccessSignIn;
+import io.quarkus.test.InjectMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.response.ValidatableResponse;
@@ -24,6 +26,9 @@ import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 
 @QuarkusTest
 @TestProfile(AccessModeProfile.class)
@@ -31,6 +36,9 @@ import static org.hamcrest.Matchers.not;
 class AccessModeFunctionsTest {
 
     private static final String FUNCTIONS = "/devstoreaccount1-functions";
+
+    @InjectMock
+    PythonAppIndexer indexer;
 
     private record Person(String objectId, String bearer) {
     }
@@ -107,6 +115,34 @@ class AccessModeFunctionsTest {
         String app = functionApp(owner);
         deploy(owner.bearer(), app, "open", "anonymous").statusCode(201);
         given().when().get(FUNCTIONS + "/api/" + app + "/open").then().statusCode(200);
+    }
+
+    private static String pythonV2Zip() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("host.json"));
+            zip.write("{\"version\":\"2.0\"}".getBytes(StandardCharsets.UTF_8));
+            zip.putNextEntry(new ZipEntry("function_app.py"));
+            zip.write("import azure.functions as func\n".getBytes(StandardCharsets.UTF_8));
+        }
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    @Test
+    void aPythonV2FunctionItsCodeDeclaresAnonymousIsPublic() throws IOException {
+        Person owner = person();
+        String app = functionApp(owner);
+        when(indexer.index(eq(app), any(), any(), any())).thenReturn(List.of(
+            new IndexedFunction("hello", "httpTrigger", "hello", null, "anonymous"),
+            new IndexedFunction("secret", "httpTrigger", "secret", null, "function")));
+        given().header("Authorization", owner.bearer()).contentType("application/json")
+            .body("{\"zipBase64\":\"" + pythonV2Zip() + "\"}")
+            .when().put(FUNCTIONS + "/admin/apps/" + app + "/functions/function_app").then().statusCode(201);
+
+        given().when().get(FUNCTIONS + "/api/" + app + "/hello").then().statusCode(200);
+        given().when().get(FUNCTIONS + "/api/" + app + "/secret").then().statusCode(401);
+        given().header("Authorization", owner.bearer()).when().get(FUNCTIONS + "/api/" + app + "/secret")
+            .then().statusCode(200);
     }
 
     @Test

@@ -18,6 +18,7 @@ import io.floci.az.services.functions.FunctionModels.FunctionApp;
 import io.floci.az.services.functions.FunctionModels.FunctionDefinition;
 import io.floci.az.services.functions.FunctionModels.FunctionListResponse;
 import io.floci.az.services.functions.FunctionModels.FunctionResponse;
+import io.floci.az.services.functions.PythonAppIndexer.IndexedFunction;
 import io.floci.core.storage.StorageBackend;
 import io.floci.core.storage.StorageFactory;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +60,7 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
     private static final String APP_PREFIX  = "__app__:";
 
     private final DataPlaneAuthorizer dataPlane;
+    private final PythonAppIndexer indexer;
     private final StorageBackend<String, StoredObject> store;
     private final FunctionCodeStore codeStore;
     private final FunctionsExecutorService executor;
@@ -71,8 +74,10 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                                    FunctionsExecutorService executor,
                                    WarmPool warmPool,
                                    EmulatorConfig config,
-                                   DataPlaneAuthorizer dataPlane) {
+                                   DataPlaneAuthorizer dataPlane,
+                                   PythonAppIndexer indexer) {
         this.dataPlane = dataPlane;
+        this.indexer   = indexer;
         this.store     = storageFactory.create("functions");
         this.codeStore = codeStore;
         this.executor  = executor;
@@ -281,43 +286,37 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                         request.accountName(), appName, funcName, zipBytes).toString();
             }
 
-            boolean packageRootLayout = false;
-            String routePrefix = null;
-            String functionRoute = null;
-            if (codePath != null) {
-                Path storedCode = Path.of(codePath);
-                packageRootLayout = codeStore.isPackageRootLayout(storedCode);
-                if (packageRootLayout) {
-                    routePrefix = codeStore.routePrefix(storedCode);
-                    functionRoute = codeStore.functionRoute(storedCode,
-                            body.handler() != null ? body.handler() : "index.handler");
-                }
-            }
-
-            if (hasIncompatibleLayout(request.accountName(), appName, funcName, packageRootLayout)) {
-                codeStore.deleteCode(request.accountName(), appName, funcName);
-                return error("IncompatibleFunctionLayout",
-                        "Function app '" + appName + "' cannot mix Python v2 app-root packages "
-                                + "with v1 function directories or multiple app-root packages", 409);
-            }
-
             // Merge environment: app-level + function-level
             Map<String, String> env = new LinkedHashMap<>();
             if (app.environment() != null) env.putAll(app.environment());
             if (body.environment() != null) env.putAll(body.environment());
+            int timeoutSeconds = body.timeoutSeconds() > 0 ? body.timeoutSeconds() : 230;
+
+            if (codePath != null && codeStore.isPackageRootLayout(Path.of(codePath))) {
+                return deployPythonApp(request.accountName(), app, funcName, body, Path.of(codePath),
+                        env.isEmpty() ? null : env, timeoutSeconds);
+            }
+
+            if (hasIncompatibleLayout(request.accountName(), appName, funcName, false)) {
+                codeStore.deleteCode(request.accountName(), appName, funcName);
+                return error("IncompatibleFunctionLayout",
+                        "Function app '" + appName + "' holds a Python v2 app, which cannot be mixed "
+                                + "with v1 function directories", 409);
+            }
 
             FunctionDefinition def = new FunctionDefinition(
                     appName, funcName, request.accountName(),
                     app.runtime(),
                     app.linuxFxVersion(),
                     body.handler() != null ? body.handler() : "index.handler",
-                    body.timeoutSeconds() > 0 ? body.timeoutSeconds() : 230,
+                    timeoutSeconds,
                     env.isEmpty() ? null : env,
                     codePath,
                     Instant.now(),
-                    packageRootLayout,
-                    routePrefix,
-                    functionRoute);
+                    false,
+                    null,
+                    null,
+                    null);
 
             // Drain the app container on redeploy — container must restart with updated code.
             warmPool.drain(def.appKey());
@@ -362,8 +361,26 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
         String key = fnKey(request.accountName(), appName, funcName);
         // Drain the app container — it must restart without the removed function.
         warmPool.drain(request.accountName() + "/" + appName);
+        Optional<FunctionDefinition> removed = store.get(key).flatMap(stored -> {
+            try {
+                return Optional.of(readDefinition(stored));
+            } catch (IOException | JacksonException e) {
+                LOG.warnv("Deleting unreadable function {0}: {1}", key, e.getMessage());
+                return Optional.empty();
+            }
+        });
         store.delete(key);
-        codeStore.deleteCode(request.accountName(), appName, funcName);
+        if (removed.isPresent() && removed.get().packageRootLayout() && removed.get().codeLocalPath() != null) {
+            // The functions of a Python v2 app share its package: it goes with the last of them.
+            String shared = removed.get().codeLocalPath();
+            boolean stillUsed = functionsOf(request.accountName(), appName).stream()
+                    .anyMatch(other -> shared.equals(other.codeLocalPath()));
+            if (!stillUsed) {
+                codeStore.deleteCodeAt(Path.of(shared));
+            }
+        } else {
+            codeStore.deleteCode(request.accountName(), appName, funcName);
+        }
         return Response.noContent().build();
     }
 
@@ -433,6 +450,90 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
         return codeStore.normalize(mapper.readValue(stored.data(), FunctionDefinition.class));
     }
 
+    /**
+     * Registers every HTTP function of a Python v2 app, as the Functions host indexes them: the package is uploaded
+     * once, under any name, and replaces the functions an earlier upload registered. Each answers at its Python
+     * function name, routed to its decorator's route, with the auth level its code declares.
+     */
+    private Response deployPythonApp(String accountName, FunctionApp app, String uploadName, DeployFunctionRequest body,
+                                     Path codePath, Map<String, String> env, int timeoutSeconds) throws IOException {
+        String appName = app.appName();
+        if (hasIncompatibleLayout(accountName, appName, uploadName, true)) {
+            codeStore.deleteCode(accountName, appName, uploadName);
+            return error("IncompatibleFunctionLayout",
+                    "Function app '" + appName + "' holds v1 function directories, which cannot be mixed "
+                            + "with a Python v2 app", 409);
+        }
+        String routePrefix = codeStore.routePrefix(codePath);
+        List<FunctionDefinition> definitions = new ArrayList<>();
+        try {
+            for (IndexedFunction function : indexer.index(appName, codePath, app.runtime(), app.linuxFxVersion())) {
+                if (function.isHttp()) {
+                    definitions.add(pythonFunction(accountName, app, function.name(), function.route(),
+                            function.authLevel() == null ? null : function.authLevel().toLowerCase(Locale.ROOT),
+                            codePath, env, timeoutSeconds, routePrefix));
+                }
+            }
+        } catch (PythonAppIndexer.AppCodeException e) {
+            codeStore.deleteCode(accountName, appName, uploadName);
+            return error("InvalidFunctionApp", "function_app.py failed to load: " + e.getMessage(), 400);
+        } catch (RuntimeException e) {
+            if (!config.services().functions().mocked()) {
+                codeStore.deleteCode(accountName, appName, uploadName);
+                LOG.warnv("Could not run {0}''s runtime to list its functions: {1}", appName, e.getMessage());
+                return error("ServiceUnavailable",
+                        "Could not start the Python runtime to read function_app.py: " + e.getMessage(), 503);
+            }
+            // Mocked Functions run no code: without a runtime to ask, the upload stands for one function.
+            LOG.debugv("Registering {0} as uploaded, without reading its functions: {1}", uploadName, e.getMessage());
+            definitions.add(pythonFunction(accountName, app, uploadName, null, null, codePath, env, timeoutSeconds,
+                    routePrefix));
+        }
+        if (definitions.isEmpty()) {
+            codeStore.deleteCode(accountName, appName, uploadName);
+            return error("InvalidFunctionApp", "function_app.py declares no HTTP function", 400);
+        }
+
+        warmPool.drain(accountName + "/" + appName);
+        for (FunctionDefinition earlier : functionsOf(accountName, appName)) {
+            store.delete(fnKey(accountName, appName, earlier.funcName()));
+            if (earlier.codeLocalPath() != null && !Path.of(earlier.codeLocalPath()).equals(codePath)) {
+                codeStore.deleteCodeAt(Path.of(earlier.codeLocalPath()));
+            }
+        }
+        for (FunctionDefinition definition : definitions) {
+            store.put(fnKey(accountName, appName, definition.funcName()), toStoredObject(definition));
+        }
+        LOG.infov("Python v2 app {0}: {1}", appName,
+                definitions.stream().map(FunctionDefinition::funcName).collect(Collectors.joining(", ")));
+        FunctionDefinition answered = definitions.stream()
+                .filter(definition -> definition.funcName().equals(uploadName))
+                .findFirst().orElse(definitions.getFirst());
+        return Response.status(201).type(MediaType.APPLICATION_JSON)
+                .entity(toFunctionResponse(answered, accountName)).build();
+    }
+
+    private static FunctionDefinition pythonFunction(String accountName, FunctionApp app, String name, String route,
+                                                     String authLevel, Path codePath, Map<String, String> env,
+                                                     int timeoutSeconds, String routePrefix) {
+        return new FunctionDefinition(app.appName(), name, accountName, app.runtime(), app.linuxFxVersion(),
+                "function_app." + name, timeoutSeconds, env, codePath.toString(), Instant.now(), true, routePrefix,
+                route, authLevel);
+    }
+
+    private List<FunctionDefinition> functionsOf(String accountName, String appName) {
+        String prefix = fnScanPrefix(accountName, appName);
+        List<FunctionDefinition> definitions = new ArrayList<>();
+        for (StoredObject stored : store.scan(key -> key.startsWith(prefix))) {
+            try {
+                definitions.add(readDefinition(stored));
+            } catch (IOException | JacksonException e) {
+                LOG.warnv("Skipping unreadable function {0}: {1}", stored.key(), e.getMessage());
+            }
+        }
+        return definitions;
+    }
+
     private boolean hasIncompatibleLayout(String accountName, String appName,
                                           String funcName, boolean packageRootLayout) {
         String prefix = fnScanPrefix(accountName, appName);
@@ -444,7 +545,7 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
                 })
                 .filter(Objects::nonNull)
                 .filter(definition -> definition.codeLocalPath() != null)
-                .anyMatch(definition -> packageRootLayout || definition.packageRootLayout());
+                .anyMatch(definition -> packageRootLayout != definition.packageRootLayout());
     }
 
     private StoredObject toStoredObject(Object obj) {
@@ -521,11 +622,14 @@ public class FunctionsServiceHandler implements AzureServiceHandler, Resettable 
     }
 
     /**
-     * Whether an HTTP function is open to anyone, as Azure serves one whose trigger says {@code authLevel: anonymous}.
-     * A function whose trigger is defined in code (the Python v2 layout) is not taken to be.
+     * Whether an HTTP function is open to anyone, as Azure serves one whose trigger says {@code authLevel: anonymous}:
+     * in its {@code function.json}, or for a Python v2 app as its code declared it when the app was indexed.
      */
     private boolean isAnonymous(FunctionDefinition definition) {
-        if (definition.codeLocalPath() == null || definition.packageRootLayout()) {
+        if (definition.packageRootLayout()) {
+            return "anonymous".equals(definition.authLevel());
+        }
+        if (definition.codeLocalPath() == null) {
             return false;
         }
         Path functionJson = Path.of(definition.codeLocalPath()).resolve("function.json");

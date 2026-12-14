@@ -32,8 +32,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -127,12 +129,15 @@ public class ContainerLauncher {
             injectHostJson(containerId);
         }
 
-        // v1 functions are isolated by name; Python v2 packages are app roots.
+        // v1 functions are isolated by name; Python v2 packages are app roots, which every function of the app shares.
+        Set<Path> copiedRoots = new HashSet<>();
         for (FunctionDefinition fn : appDefs) {
             if (fn.codeLocalPath() != null && Files.exists(Path.of(fn.codeLocalPath()))) {
                 Path codePath = Path.of(fn.codeLocalPath());
                 if (fn.packageRootLayout()) {
-                    copyCodeRootToContainer(containerId, codePath);
+                    if (copiedRoots.add(codePath)) {
+                        copyCodeRootToContainer(containerId, codePath);
+                    }
                 } else {
                     copyCodeToContainer(containerId, codePath, fn.funcName());
                 }
@@ -286,8 +291,14 @@ public class ContainerLauncher {
     }
 
     private static void createTarWithPrefix(Path sourceDir, OutputStream out, String prefix) throws IOException {
-        try (TarArchiveOutputStream tar = newTar(out);
-             Stream<Path> stream = Files.walk(sourceDir)) {
+        try (TarArchiveOutputStream tar = newTar(out)) {
+            writeTree(tar, sourceDir, prefix);
+        }
+    }
+
+    /** Adds every file under {@code sourceDir} to {@code tar}, at {@code prefix} plus its relative path. */
+    static void writeTree(TarArchiveOutputStream tar, Path sourceDir, String prefix) throws IOException {
+        try (Stream<Path> stream = Files.walk(sourceDir)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
                 if (Files.isDirectory(path)) continue;
                 String entryName = prefix + sourceDir.relativize(path).toString();
@@ -303,7 +314,7 @@ public class ContainerLauncher {
         }
     }
 
-    private static TarArchiveOutputStream newTar(OutputStream out) {
+    static TarArchiveOutputStream newTar(OutputStream out) {
         TarArchiveOutputStream tar = new TarArchiveOutputStream(out);
         tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU);
         tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_STAR);

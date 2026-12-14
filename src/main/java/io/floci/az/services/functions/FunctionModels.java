@@ -35,7 +35,9 @@ public class FunctionModels {
             Instant createdAt,
             boolean packageRootLayout,
             @JsonInclude(JsonInclude.Include.NON_NULL) String routePrefix,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String functionRoute
+            @JsonInclude(JsonInclude.Include.NON_NULL) String functionRoute,
+            /** A Python v2 function's HTTP auth level as its code declares it, lower-cased; null for the v1 layout. */
+            @JsonInclude(JsonInclude.Include.NON_NULL) String authLevel
     ) {
         /** Pool key — all functions in one app share one container. */
         public String appKey() {

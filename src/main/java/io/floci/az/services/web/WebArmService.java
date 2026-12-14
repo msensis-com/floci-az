@@ -794,6 +794,8 @@ public class WebArmService implements ArmProviderService, StoreIndexSource, Glob
         String hostName = siteName.toLowerCase(Locale.ROOT) + "." + webSuffix;
         String scmHostName = siteName.toLowerCase(Locale.ROOT) + ".scm." + webSuffix;
         properties.put("state", "Running");
+        // Azure's Site carries its resource group; az functionapp create reads it to create Application Insights.
+        ArmResourceId.parse(id).map(ArmResourceId::resourceGroup).ifPresent(group -> properties.put("resourceGroup", group));
         properties.putIfAbsent("enabled", true);
         properties.put("defaultHostName", siteName + "." + webSuffix);
         properties.put("hostNames", List.of(hostName));

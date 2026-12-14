@@ -123,10 +123,13 @@ public interface EmulatorConfig {
      * Whether a resource-group {@code DELETE} is Azure's long-running operation: {@code 202} with a
      * {@code Location} to poll, every resource in the group deleted first, and {@code 404 ResourceGroupNotFound}
      * for a missing group; the generic resource listings then also show the resources that cascade sees. On from
-     * {@code parity: azure}; {@code parity-overrides.resource-group-delete} overrides it either way.
+     * {@code parity: azure}, and in access mode, where a group left behind by its resources would keep their
+     * globally unique names and their containers on a shared instance; {@code parity-overrides.resource-group-delete}
+     * overrides it either way.
      */
     default boolean resourceGroupDelete() {
-        return parityOverrides().resourceGroupDelete().orElse(parity().includes(ParityLevel.AZURE));
+        return parityOverrides().resourceGroupDelete()
+            .orElse(access().enabled() || parity().includes(ParityLevel.AZURE));
     }
 
     /**

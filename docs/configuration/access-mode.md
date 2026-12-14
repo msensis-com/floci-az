@@ -12,7 +12,8 @@ network, the internet included:
 - **Everyone sees only their own resources.** Each person owns a personal subscription, each team owns a
   subscription, and Azure RBAC is enforced on the management plane and on the data planes, as Azure enforces it.
 - **Every request needs a credential floci-az verifies.** A token floci-az issued, a shared key or SAS signed
-  with a resource's own keys, or a service's own key. Nothing is served anonymously.
+  with a resource's own keys, or a service's own key. The one exception is what Azure also serves to anyone: an
+  HTTP function whose code declares it anonymous.
 
 Access mode is off by default, and with it off floci-az behaves exactly as it always has.
 
@@ -189,6 +190,9 @@ connection string or keys from `listKeys`.
   a Key Vault that does not use RBAC.
 - **Data planes with keys.** Shared keys, SAS and connection strings work for anyone who has them, as in Azure;
   `listKeys` needs a role that grants it.
+- **Resource groups.** Deleting a group deletes every resource in it first, as in Azure: a site with its
+  Functions app and containers, a storage account with its data. `parity-overrides.resource-group-delete=false`
+  turns this off.
 - **Graph.** Anyone signed in may register an app and becomes its owner. Only its owners and admins change it.
   Only admins change group members.
 - **Admins** (members of `access.admin-group`) may do anything, use `/_floci/*` and `/_admin/*`, reset state and
@@ -201,7 +205,7 @@ callers, and keeps the others off until they do (the startup log says which):
 
 | Served | Off for now |
 |---|---|
-| Blob, Queue, Table, Data Lake, Key Vault, Microsoft Graph, Entra ID | Cosmos DB, App Configuration, AI Search, Service Bus and Event Hubs (HTTP), Event Grid, SignalR, Functions, App Service, Container Apps, API Management, Container Registry, Monitor, Email, IoT Hub, Managed HSM |
+| Blob, Queue, Table, Data Lake, Key Vault, Functions, Microsoft Graph, Entra ID | Cosmos DB, App Configuration, AI Search, Service Bus and Event Hubs (HTTP), Event Grid, SignalR, App Service, Container Apps, API Management, Container Registry, Monitor, Email, IoT Hub, Managed HSM |
 
 ## Limits
 

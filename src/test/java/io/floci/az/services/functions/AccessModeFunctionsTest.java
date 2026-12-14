@@ -146,6 +146,21 @@ class AccessModeFunctionsTest {
     }
 
     @Test
+    void deletingTheResourceGroupDeletesItsFunctionApps() throws IOException {
+        Person owner = person();
+        String app = functionApp(owner);
+        deploy(owner.bearer(), app, "hello", "anonymous").statusCode(201);
+        given().when().get(FUNCTIONS + "/api/" + app + "/hello").then().statusCode(200);
+
+        given().header("Authorization", owner.bearer())
+            .when().delete("/subscriptions/" + AccessEvaluator.personalSubscriptionId(owner.objectId())
+                + "/resourceGroups/rg-fn?api-version=2022-09-01")
+            .then().statusCode(202);
+
+        given().when().get(FUNCTIONS + "/api/" + app + "/hello").then().statusCode(404);
+    }
+
+    @Test
     void anyOtherFunctionNeedsARoleOnTheApp() throws IOException {
         Person owner = person();
         Person stranger = person();

@@ -124,6 +124,13 @@ class ResourceGroupsPersistenceTest {
     }
 
     @Test
+    void accessModeKeepsGroupsAcrossARestart() {
+        configured(false, false, true).put(tagged());
+
+        assertTrue(configured(false, false, true).exists(SUB, "rg-kept"));
+    }
+
+    @Test
     void groupsStayInMemoryWhenNeitherSwitchIsOn() {
         configured(false, false).put(tagged());
 
@@ -133,7 +140,15 @@ class ResourceGroupsPersistenceTest {
 
     /** Groups built the way CDI builds them, from the two switches that turn persistence on. */
     private ResourceGroups configured(boolean resourceGroupSemantics, boolean strictResourceGroups) {
+        return configured(resourceGroupSemantics, strictResourceGroups, false);
+    }
+
+    /** Groups built the way CDI builds them, from the switches that turn persistence on, access mode included. */
+    private ResourceGroups configured(boolean resourceGroupSemantics, boolean strictResourceGroups, boolean accessMode) {
         EmulatorConfig config = mock(EmulatorConfig.class);
+        EmulatorConfig.AccessConfig access = mock(EmulatorConfig.AccessConfig.class);
+        when(config.access()).thenReturn(access);
+        when(access.enabled()).thenReturn(accessMode);
         when(config.resourceGroupSemantics()).thenReturn(resourceGroupSemantics);
         when(config.strictResourceGroups()).thenReturn(strictResourceGroups);
         return new ResourceGroups(config, persistentFactory());

@@ -33,7 +33,8 @@ import java.util.function.UnaryOperator;
  * memory by default is deliberate: the docs promise that ARM state does not survive a restart, and a group
  * that did while the resources the {@code ArmHandler} holds in it did not would be a change a client could
  * notice. Strict groups persist for the opposite reason: with persistent service storage, a group lost at
- * restart would turn every resource it holds into a {@code 404 ResourceGroupNotFound}.
+ * restart would turn every resource it holds into a {@code 404 ResourceGroupNotFound}. So do the groups of
+ * {@link EmulatorConfig#access() access mode}, a shared instance whose people expect their groups to outlive a restart.
  */
 @ApplicationScoped
 public class ResourceGroups implements Resettable {
@@ -56,7 +57,7 @@ public class ResourceGroups implements Resettable {
 
     @Inject
     public ResourceGroups(EmulatorConfig config, StorageFactory storageFactory) {
-        this(config.resourceGroupSemantics() || config.strictResourceGroups()
+        this(config.resourceGroupSemantics() || config.strictResourceGroups() || config.access().enabled()
             ? storageFactory.create(AzureDirectory.STORE) : null);
     }
 

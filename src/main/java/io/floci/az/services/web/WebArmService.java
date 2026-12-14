@@ -797,6 +797,8 @@ public class WebArmService implements ArmProviderService, StoreIndexSource, Glob
         // Azure's Site carries its resource group; az functionapp create reads it to create Application Insights.
         ArmResourceId.parse(id).map(ArmResourceId::resourceGroup).ifPresent(group -> properties.put("resourceGroup", group));
         properties.putIfAbsent("enabled", true);
+        // A consumption app has no plan of its own here; az reads the key either way (is_flex_functionapp).
+        properties.putIfAbsent("serverFarmId", null);
         properties.put("defaultHostName", siteName + "." + webSuffix);
         properties.put("hostNames", List.of(hostName));
         properties.put("enabledHostNames", List.of(hostName, scmHostName));
